@@ -1,0 +1,130 @@
+<p align="center">
+  <img src="assets/icon.png" alt="Bregda app icon" width="128" height="128" />
+</p>
+
+<h1 align="center">Bregda</h1>
+
+<p align="center">
+  A keyboard-first macOS default browser picker with native Liquid Glass UI and two-stage Chrome profile switching.
+</p>
+
+<p align="center">
+  <img alt="Platform macOS 15+" src="https://img.shields.io/badge/macOS-15%2B%20(Liquid%20Glass%20on%2026%2B)-111218" />
+  <img alt="Swift 6" src="https://img.shields.io/badge/Swift-6-F05138" />
+  <img alt="License MIT" src="https://img.shields.io/badge/license-MIT-2563EB" />
+</p>
+
+---
+
+*Bregda* comes from Old Norse *bregða*: to flash in a blink, to shift form or path in an instant.
+
+When you click a link in Slack, Terminal, Mail, or an editor on macOS, the link lands in whichever browser window happened to be focused last. If you keep Safari for personal reading and several Google Chrome profiles for work, staging, and side projects, every external link becomes guesswork.
+
+**Bregda** registers as your default browser and stays invisible in the menu bar until a URL arrives. A Spotlight-sized glass panel opens under your cursor: press `1` for Safari, press `2` for Chrome's default profile, or press `⌘2` to step into Chrome's profiles, pick one, and press `Enter`. No routing rule engine to maintain, no browser extensions to install, and no Dock icon.
+
+## Interface
+
+| Browsers (`1` Safari, `2` Chrome, `⌘2` Profiles) | Chrome profiles (`⌘2`, then `↑`/`↓` or type to filter, then `Enter`) |
+|---|---|
+| ![Bregda browser picker in dark mode](assets/picker-browsers-dark.png) | ![Bregda Chrome profiles view in dark mode](assets/picker-profiles-dark.png) |
+
+| Light mode | First-run macOS TCC profile grant |
+|---|---|
+| ![Bregda browser picker in light mode](assets/picker-browsers-light.png) | ![Bregda Chrome Local State permission prompt](assets/picker-permission-dark.png) |
+
+## Design principles
+
+- **One key to open.** Press `1` through `9` to open the URL immediately in that browser. For Chromium browsers, the plain digit uses your pinned default profile or the browser's active profile.
+- **Command plus digit for profiles.** Press `⌘2` to expand Chrome's profile list in place. Type any characters to filter by display name, email, or directory (`Profile 1`), then press `Enter`.
+- **IME-safe shortcuts.** `KeyEventTranslator` maps digits and Command shortcuts by physical ANSI and numpad keycodes, so `1`, `2`, and `⌘2` still fire when a Chinese or Japanese input method is active.
+- **Native Liquid Glass.** `SpotlightGlassPanel` hosts SwiftUI inside `NSGlassEffectView` on macOS 26 and newer, and falls back to `NSVisualEffectView` on macOS 15.
+- **Noise-free browser discovery.** `BrowserDiscovery` filters out Bregda itself, other pickers such as Velja or Finicky, Playwright's `Google Chrome for Testing.app`, and non-browser apps that register `https` (you can still enable those under **Preferences**).
+
+## Keyboard shortcuts
+
+### Browser list
+
+| Key | Action |
+|---|---|
+| `1` to `9` | Open the link in that browser (uses the default profile for Chromium browsers) |
+| `⌘1` to `⌘9` | Focus that browser's profile list |
+| `↑` / `↓`, `j` / `k`, `Ctrl+P` / `Ctrl+N` | Move the browser selection |
+| `→` or `Tab` | Open the selected browser's profile list |
+| `Enter` | Open the link in the selected browser |
+| `⌘C` | Copy the URL and close |
+| `⌘T` | Toggle tracking parameter stripping (`utm_*`, `fbclid`, `gclid`, `spm`, `vd_source`, `si`, `igshid`) |
+| `⌘,` | Open Preferences |
+| `Esc` | Dismiss Bregda and return focus to the previous app |
+
+### Profile list
+
+| Key | Action |
+|---|---|
+| `↑` / `↓`, `Ctrl+P` / `Ctrl+N` | Move the profile selection |
+| `1` to `9` | Select profile 1 through 9 when the filter is empty |
+| Any character | Filter profiles by display name, account email, or directory name |
+| `Enter` | Open the link in the selected profile |
+| `⌘D` | Pin the selected profile as that browser's default for plain digit launches |
+| `⌘2` (same browser) | Cycle to the next profile |
+| `Esc`, `←`, or `Backspace` (empty filter) | Return to the browser list |
+
+## How Chrome profile switching works
+
+Two macOS details break naive browser pickers, and Bregda handles both explicitly:
+
+1. **Already-running Chrome ignores `NSWorkspace` arguments.** When Chrome is already running, passing `--profile-directory` through standard `NSWorkspace.open(_:withApplicationAt:)` drops the flag and reuses the last active window. `BrowserLaunchPlan` checks whether the browser is running. If it is, `BrowserLauncher` runs the bundle's executable directly with `["--profile-directory=<dir>", url]` so Chromium's `ProcessSingleton` IPC routes the URL to the exact profile without bouncing a second Dock icon. If the browser is not running, `BrowserLauncher` starts it through `NSWorkspace.openApplication(at:configuration:)` so LaunchServices owns the process.
+2. **macOS protects Chrome's `Local State` directory.** Modern macOS applies `com.apple.macl` protection to `~/Library/Application Support/Google/Chrome`. Rather than failing silently with an empty list, `ProfileRepository` detects `EPERM` and shows a single **Grant Access** action pre-navigated to Chrome's data directory. Once confirmed, Bregda stores a bookmark and reads profiles directly on future launches.
+
+Supported Chromium profile browsers include Google Chrome, Chrome Canary, Chrome Beta, Arc, Brave, Microsoft Edge, Vivaldi, Opera, Chromium, and Dia.
+
+## Build and install
+
+Requirements: macOS 15 or newer (macOS 26 or newer for `NSGlassEffectView`) and Swift 6 Command Line Tools. Xcode is not required.
+
+1. Run the Swift Testing suite:
+
+   ```bash
+   ./Scripts/test.sh
+   ```
+
+2. Build and install `Bregda.app` into `/Applications`:
+
+   ```bash
+   ./Scripts/build-app.sh --install
+   ```
+
+3. Launch Bregda:
+
+   ```bash
+   open /Applications/Bregda.app
+   ```
+
+4. Click the Bregda icon in the menu bar and select **Set Bregda as Default Browser**, or choose **Bregda** under **System Settings > Desktop & Dock > Default web browser**.
+
+5. Press `⌘2` on any link (or open **Preferences**) and confirm **Grant Access** once so Bregda can read Chrome's `Local State`.
+
+## Project layout
+
+```text
+.
+├── Package.swift
+├── Resources/
+│   └── Info.plist              # http/https/file/html URL and document handler registration
+├── Scripts/
+│   ├── build-app.sh            # Release or debug build, codesign, lsregister, optional --install
+│   ├── generate-icon.swift     # Pure CoreGraphics Swiss-grid icon and 10-size .icns generator
+│   └── test.sh                 # Swift Testing runner compatible with CLT-only macOS
+├── Sources/
+│   ├── BregdaCore/             # Pure domain logic (discovery, Local State parser, launch plan, reducer)
+│   └── BregdaApp/              # AppKit NSPanel + NSGlassEffectView host, key translator, SwiftUI HUD
+├── Tests/
+│   └── BregdaCoreTests/        # 33 Swift Testing unit tests across 6 suites
+└── assets/
+    ├── logo.svg                # Pure vector Bregda brand mark
+    ├── icon.png                # 512x512 rendered macOS app icon
+    └── picker-*.png            # Rendered interface previews
+```
+
+## License
+
+MIT. See [LICENSE](LICENSE).

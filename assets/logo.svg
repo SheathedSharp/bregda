@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1D1F27" />
+      <stop offset="55%" stop-color="#111218" />
+      <stop offset="100%" stop-color="#0B0C10" />
+    </linearGradient>
+    <linearGradient id="fgTop" x1="478" y1="300" x2="478" y2="494" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#EAEAE4" />
+    </linearGradient>
+    <linearGradient id="fgBot" x1="558" y1="530" x2="558" y2="724" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#EAEAE4" />
+    </linearGradient>
+    <filter id="shiftShadow" x="340" y="500" width="430" height="254" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="-9" dy="0" stdDeviation="9" flood-color="#000000" flood-opacity="0.36" />
+    </filter>
+  </defs>
+
+  <!-- Obsidian macOS squircle tile -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="2.5" />
+
+  <!-- Exposed recessed sliding track behind lower chamber -->
+  <path d="M 324 530 H 458 A 97 97 0 0 1 458 724 H 324 A 22 22 0 0 1 302 702 V 552 A 22 22 0 0 1 324 530 Z" fill="#F6F6F2" fill-opacity="0.25" />
+
+  <!-- Upper anchored chamber (Slot 1) -->
+  <path d="M 324 300 H 557 A 97 97 0 0 1 557 494 H 324 A 22 22 0 0 1 302 472 V 322 A 22 22 0 0 1 324 300 Z" fill="url(#fgTop)" />
+
+  <!-- Lower shifted chamber (Slot 2 + Cmd+2 Profiles) -->
+  <path filter="url(#shiftShadow)" d="M 404 530 H 637 A 97 97 0 0 1 637 724 H 404 A 22 22 0 0 1 382 702 V 552 A 22 22 0 0 1 404 530 Z" fill="url(#fgBot)" />
+</svg>
