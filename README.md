@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/icon.png" alt="Bregda app icon" width="128" height="128" />
+  <img src="assets/icon.png" alt="Bregda app icon" width="120" height="120" />
 </p>
 
 <h1 align="center">Bregda</h1>
@@ -9,9 +9,15 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/SheathedSharp/bregda/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/SheathedSharp/bregda?display_name=tag&color=111218" /></a>
+  <a href="https://github.com/SheathedSharp/bregda/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/SheathedSharp/bregda/actions/workflows/ci.yml/badge.svg" /></a>
   <img alt="Platform macOS 15+" src="https://img.shields.io/badge/macOS-15%2B%20(Liquid%20Glass%20on%2026%2B)-111218" />
   <img alt="Swift 6" src="https://img.shields.io/badge/Swift-6-F05138" />
-  <img alt="License MIT" src="https://img.shields.io/badge/license-MIT-2563EB" />
+  <a href="LICENSE"><img alt="License MIT" src="https://img.shields.io/badge/license-MIT-2563EB" /></a>
+</p>
+
+<p align="center">
+  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a>
 </p>
 
 ---
@@ -39,6 +45,38 @@ When you click a link in Slack, Terminal, Mail, or an editor on macOS, the link 
 - **IME-safe shortcuts.** `KeyEventTranslator` maps digits and Command shortcuts by physical ANSI and numpad keycodes, so `1`, `2`, and `⌘2` still fire when a Chinese or Japanese input method is active.
 - **Native Liquid Glass.** `SpotlightGlassPanel` hosts SwiftUI inside `NSGlassEffectView` on macOS 26 and newer, and falls back to `NSVisualEffectView` on macOS 15.
 - **Noise-free browser discovery.** `BrowserDiscovery` filters out Bregda itself, other pickers such as Velja or Finicky, Playwright's `Google Chrome for Testing.app`, and non-browser apps that register `https` (you can still enable those under **Preferences**).
+
+## Install
+
+Requirements: macOS 15 or newer (macOS 26 or newer for `NSGlassEffectView`), Apple Silicon (`arm64`).
+
+### Option 1: Download a release binary
+
+1. Download the latest `Bregda-*-macOS-arm64.zip` from [GitHub Releases](https://github.com/SheathedSharp/bregda/releases/latest).
+2. Unzip and drag `Bregda.app` into `/Applications`.
+3. Because release builds are ad-hoc signed rather than notarized with a paid Apple Developer ID, clear the quarantine attribute once before the first launch:
+
+   ```bash
+   xattr -cr /Applications/Bregda.app
+   open /Applications/Bregda.app
+   ```
+
+### Option 2: Build from source (no Xcode required)
+
+Requires Swift 6 Command Line Tools (`xcode-select --install`).
+
+```bash
+git clone https://github.com/SheathedSharp/bregda.git
+cd bregda
+./Scripts/test.sh
+./Scripts/build-app.sh --install
+open /Applications/Bregda.app
+```
+
+### First-time setup
+
+1. Click the Bregda mark in the menu bar and select **Set Bregda as Default Browser** (or pick **Bregda** under **System Settings > Desktop & Dock > Default web browser**).
+2. Press `⌘2` on any link (or open **Preferences**) and confirm **Grant Access** once so macOS allows Bregda to read Chrome's `Local State`.
 
 ## Keyboard shortcuts
 
@@ -77,32 +115,6 @@ Two macOS details break naive browser pickers, and Bregda handles both explicitl
 
 Supported Chromium profile browsers include Google Chrome, Chrome Canary, Chrome Beta, Arc, Brave, Microsoft Edge, Vivaldi, Opera, Chromium, and Dia.
 
-## Build and install
-
-Requirements: macOS 15 or newer (macOS 26 or newer for `NSGlassEffectView`) and Swift 6 Command Line Tools. Xcode is not required.
-
-1. Run the Swift Testing suite:
-
-   ```bash
-   ./Scripts/test.sh
-   ```
-
-2. Build and install `Bregda.app` into `/Applications`:
-
-   ```bash
-   ./Scripts/build-app.sh --install
-   ```
-
-3. Launch Bregda:
-
-   ```bash
-   open /Applications/Bregda.app
-   ```
-
-4. Click the Bregda icon in the menu bar and select **Set Bregda as Default Browser**, or choose **Bregda** under **System Settings > Desktop & Dock > Default web browser**.
-
-5. Press `⌘2` on any link (or open **Preferences**) and confirm **Grant Access** once so Bregda can read Chrome's `Local State`.
-
 ## Project layout
 
 ```text
@@ -122,9 +134,10 @@ Requirements: macOS 15 or newer (macOS 26 or newer for `NSGlassEffectView`) and 
 └── assets/
     ├── logo.svg                # Pure vector Bregda brand mark
     ├── icon.png                # 512x512 rendered macOS app icon
+    ├── social-preview.png      # 1280x640 OpenGraph card
     └── picker-*.png            # Rendered interface previews
 ```
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. Free to use, modify, redistribute, or build upon with no commercial restrictions. See [LICENSE](LICENSE).
