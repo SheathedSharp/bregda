@@ -1,0 +1,48 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build & Publish macOS Release
+    runs-on: macos-26
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run unit tests
+        run: ./Scripts/test.sh
+
+      - name: Build release bundle
+        run: ./Scripts/build-app.sh
+
+      - name: Package zip and checksum
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          VERSION="${TAG#v}"
+          ZIP_NAME="Bregda-${VERSION}-macOS-arm64.zip"
+          ditto -c -k --sequesterRsrc --keepParent dist/Bregda.app "dist/${ZIP_NAME}"
+          (cd dist && shasum -a 256 "${ZIP_NAME}" > SHA256SUMS.txt)
+
+      - name: Upload assets to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          VERSION="${TAG#v}"
+          ZIP_PATH="dist/Bregda-${VERSION}-macOS-arm64.zip"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${ZIP_PATH}" dist/SHA256SUMS.txt --clobber
+          else
+            gh release create "${TAG}" "${ZIP_PATH}" dist/SHA256SUMS.txt \
+              --title "Bregda ${TAG}" \
+              --generate-notes
+          fi
