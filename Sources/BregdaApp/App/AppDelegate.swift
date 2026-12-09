@@ -1,0 +1,442 @@
+import AppKit
+import Foundation
+import BregdaCore
+import SwiftUI
+
+@MainActor
+public final class AppDelegate: NSObject, NSApplicationDelegate {
+    private let preferences = PreferencesStore()
+    private lazy var profileRepository = ProfileRepository(preferences: preferences)
+    private lazy var pickerController = PickerController(
+        preferences: preferences,
+        profileRepository: profileRepository
+    )
+
+    private var panel: SpotlightGlassPanel?
+    private var preferencesWindow: NSWindow?
+    private var statusItem: NSStatusItem?
+
+    private var hasFinishedLaunching = false
+    private var pendingURLs: [URL] = []
+
+    public func applicationDidFinishLaunching(_ notification: Notification) {
+        hasFinishedLaunching = true
+        NSApp.setActivationPolicy(.accessory)
+
+        setupPickerController()
+        setupStatusItem()
+        applyLaunchArgumentsIfNeeded()
+
+        if let first = pendingURLs.last {
+            pendingURLs.removeAll()
+            presentPicker(for: first)
+        }
+    }
+
+    public func application(_ application: NSApplication, open urls: [URL]) {
+        guard let targetURL = urls.last else { return }
+        if !hasFinishedLaunching {
+            pendingURLs.append(targetURL)
+            return
+        }
+        presentPicker(for: targetURL)
+    }
+
+    public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag {
+            openPickerFromClipboardOrSample()
+        }
+        return true
+    }
+
+    // MARK: - Setup
+
+    private func setupPickerController() {
+        pickerController.onDismiss = { [weak self] shouldHide in
+            self?.panel?.dismiss(hideApp: shouldHide)
+        }
+        pickerController.onOpenPreferences = { [weak self] in
+            self?.openPreferences()
+        }
+    }
+
+    private func setupStatusItem() {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        if let button = item.button {
+            button.image = Self.makeMenuBarMark()
+            button.toolTip = "Bregda — Browser Picker"
+        }
+        item.menu = buildStatusMenu()
+        statusItem = item
+    }
+
+    /// Draws Bregda's custom shifted-B vector brand mark as an 18x18pt monochrome macOS menu bar template.
+    private static func makeMenuBarMark() -> NSImage {
+        let size = NSSize(width: 18, height: 18)
+        let image = NSImage(size: size, flipped: false) { bounds in
+            guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
+            ctx.setAllowsAntialiasing(true)
+            ctx.setShouldAntialias(true)
+
+            func halfCapsule(x: CGFloat, y: CGFloat, w: CGFloat, h: CGFloat, leftR: CGFloat) -> CGPath {
+                let r = h / 2.0
+                let p = CGMutablePath()
+                p.move(to: CGPoint(x: x + leftR, y: y))
+                p.addLine(to: CGPoint(x: x + w - r, y: y))
+                p.addArc(center: CGPoint(x: x + w - r, y: y + r), radius: r, startAngle: -.pi / 2, endAngle: .pi / 2, clockwise: false)
+                p.addLine(to: CGPoint(x: x + leftR, y: y + h))
+                p.addArc(center: CGPoint(x: x + leftR, y: y + h - leftR), radius: leftR, startAngle: .pi / 2, endAngle: .pi, clockwise: false)
+                p.addLine(to: CGPoint(x: x, y: y + leftR))
+                p.addArc(center: CGPoint(x: x + leftR, y: y + leftR), radius: leftR, startAngle: .pi, endAngle: 1.5 * .pi, clockwise: false)
+                p.closeSubpath()
+                return p
+            }
+
+            let h: CGFloat = 5.6
+            let gap: CGFloat = 1.4
+            let w: CGFloat = 10.2
+            let shift: CGFloat = 2.6
+            let leftR: CGFloat = 1.1
+            let baseX = (bounds.width - (w + shift)) / 2.0 + 0.2
+            let botY = (bounds.height - (h * 2 + gap)) / 2.0
+            let topY = botY + h + gap
+
+            // Recessed track sliver (36% alpha template)
+            ctx.addPath(halfCapsule(x: baseX, y: botY, w: w * 0.65, h: h, leftR: leftR))
+            ctx.setFillColor(NSColor.black.withAlphaComponent(0.36).cgColor)
+            ctx.fillPath()
+
+            // Upper anchored chamber
+            ctx.addPath(halfCapsule(x: baseX, y: topY, w: w, h: h, leftR: leftR))
+            ctx.setFillColor(NSColor.black.cgColor)
+            ctx.fillPath()
+
+            // Lower shifted chamber
+            ctx.addPath(halfCapsule(x: baseX + shift, y: botY, w: w, h: h, leftR: leftR))
+            ctx.setFillColor(NSColor.black.cgColor)
+            ctx.fillPath()
+
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "Bregda"
+        return image
+    }
+
+    private func buildStatusMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.delegate = self
+
+        let statusLine = NSMenuItem(title: defaultBrowserStatusTitle(), action: nil, keyEquivalent: "")
+        statusLine.isEnabled = false
+        statusLine.tag = 100
+        menu.addItem(statusLine)
+
+        let setDefaultItem = NSMenuItem(
+            title: "Set Bregda as Default Browser",
+            action: #selector(setAsDefaultBrowserAction),
+            keyEquivalent: ""
+        )
+        setDefaultItem.target = self
+        setDefaultItem.tag = 101
+        menu.addItem(setDefaultItem)
+
+        menu.addItem(.separator())
+
+        let openClipboardItem = NSMenuItem(
+            title: "Open Picker (Clipboard / Test URL)…",
+            action: #selector(openPickerFromClipboardOrSample),
+            keyEquivalent: "p"
+        )
+        openClipboardItem.keyEquivalentModifierMask = [.command, .shift]
+        openClipboardItem.target = self
+        menu.addItem(openClipboardItem)
+
+        let prefsItem = NSMenuItem(
+            title: "Preferences…",
+            action: #selector(openPreferencesAction),
+            keyEquivalent: ","
+        )
+        prefsItem.target = self
+        menu.addItem(prefsItem)
+
+        menu.addItem(.separator())
+
+        let quitItem = NSMenuItem(
+            title: "Quit Bregda",
+            action: #selector(NSApplication.terminate(_:)),
+            keyEquivalent: "q"
+        )
+        menu.addItem(quitItem)
+
+        return menu
+    }
+
+    // MARK: - Picker Presentation
+
+    public func presentPicker(for url: URL) {
+        if panel == nil {
+            panel = SpotlightGlassPanel(controller: pickerController)
+        }
+        pickerController.present(url: url)
+        panel?.presentAnimated()
+    }
+
+    @objc private func openPickerFromClipboardOrSample() {
+        let pasteboardURL: URL? = NSPasteboard.general
+            .string(forType: .string)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .flatMap { str -> URL? in
+                guard let url = URL(string: str),
+                      let scheme = url.scheme?.lowercased(),
+                      scheme == "http" || scheme == "https"
+                else { return nil }
+                return url
+            }
+
+        let target = pasteboardURL ?? URL(string: "https://github.com/apple/swift-evolution?utm_source=bregda&utm_medium=demo")!
+        presentPicker(for: target)
+    }
+
+    // MARK: - Preferences
+
+    @objc private func openPreferencesAction() {
+        openPreferences()
+    }
+
+    public func openPreferences() {
+        if let existing = preferencesWindow {
+            NSApp.activate(ignoringOtherApps: true)
+            existing.makeKeyAndOrderFront(nil)
+            return
+        }
+
+        let viewModel = PreferencesViewModel(
+            preferences: preferences,
+            profileRepository: profileRepository
+        )
+        let hosting = NSHostingController(rootView: PreferencesView(viewModel: viewModel))
+        let window = NSWindow(contentViewController: hosting)
+        window.title = "Bregda Preferences"
+        window.styleMask = [.titled, .closable, .miniaturizable]
+        window.isReleasedWhenClosed = false
+        window.center()
+
+        preferencesWindow = window
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    // MARK: - Default Browser Helpers
+
+    private func isCurrentlyDefaultBrowser() -> Bool {
+        guard let url = URL(string: "https://example.com"),
+              let appURL = NSWorkspace.shared.urlForApplication(toOpen: url),
+              let defaultID = Bundle(url: appURL)?.bundleIdentifier
+        else { return false }
+        return defaultID == Bundle.main.bundleIdentifier || defaultID == KnownBrowsers.bregdaOwnBundleID
+    }
+
+    private func defaultBrowserStatusTitle() -> String {
+        if isCurrentlyDefaultBrowser() {
+            return "✓ Bregda is Default Browser"
+        }
+        if let url = URL(string: "https://example.com"),
+           let appURL = NSWorkspace.shared.urlForApplication(toOpen: url),
+           let bundle = Bundle(url: appURL)
+        {
+            let name = bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
+                ?? bundle.object(forInfoDictionaryKey: "CFBundleName") as? String
+                ?? appURL.deletingPathExtension().lastPathComponent
+            return "Default Browser: \(name)"
+        }
+        return "Default Browser: Unknown"
+    }
+
+    @objc private func setAsDefaultBrowserAction() {
+        let appURL = Bundle.main.bundleURL
+        guard appURL.pathExtension == "app" else {
+            openPreferences()
+            return
+        }
+        NSWorkspace.shared.setDefaultApplication(at: appURL, toOpenURLsWithScheme: "https") { _ in
+            NSWorkspace.shared.setDefaultApplication(at: appURL, toOpenURLsWithScheme: "http") { _ in }
+        }
+    }
+
+    // MARK: - CLI Launch Arguments (Testing & Preview Support)
+
+    private func applyLaunchArgumentsIfNeeded() {
+        let args = CommandLine.arguments
+
+        if args.contains("--demo-profiles") {
+            let demoProfiles: [BrowserProfile] = [
+                BrowserProfile(
+                    directoryName: "Default",
+                    browserBundleID: "com.google.Chrome",
+                    displayName: "Personal",
+                    accountEmail: "alex@gmail.com",
+                    accentColorHex: "#4285F4",
+                    isDefault: true,
+                    isLastUsed: false,
+                    activeTime: 300
+                ),
+                BrowserProfile(
+                    directoryName: "Profile 1",
+                    browserBundleID: "com.google.Chrome",
+                    displayName: "Work",
+                    accountEmail: "alex@acme.dev",
+                    accentColorHex: "#10B981",
+                    isDefault: false,
+                    isLastUsed: true,
+                    activeTime: 500
+                ),
+                BrowserProfile(
+                    directoryName: "Profile 2",
+                    browserBundleID: "com.google.Chrome",
+                    displayName: "Labs & Staging",
+                    accountEmail: "dev@staging.internal",
+                    accentColorHex: "#F59E0B",
+                    isDefault: false,
+                    isLastUsed: false,
+                    activeTime: 100
+                ),
+            ]
+            pickerController.configureDemoProfiles([
+                "com.google.Chrome": .loaded(demoProfiles),
+            ])
+        }
+
+        if let renderIdx = args.firstIndex(of: "--render-preview"),
+           renderIdx + 1 < args.count
+        {
+            let outDir = URL(fileURLWithPath: args[renderIdx + 1], isDirectory: true)
+            renderPreviewSnapshots(to: outDir)
+            NSApp.terminate(nil)
+            return
+        }
+
+        if let urlFlagIdx = args.firstIndex(of: "--url"),
+           urlFlagIdx + 1 < args.count,
+           let url = URL(string: args[urlFlagIdx + 1])
+        {
+            presentPicker(for: url)
+            if args.contains("--open-profiles"),
+               let chromeIdx = pickerController.state.browsers.firstIndex(where: \.supportsProfiles)
+            {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+                    self?.pickerController.send(.digit(chromeIdx + 1, command: true))
+                }
+            }
+            if let captureIdx = args.firstIndex(of: "--capture-window"),
+               captureIdx + 1 < args.count
+            {
+                let outPath = args[captureIdx + 1]
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+                    guard let self, let panel = self.panel else {
+                        NSApp.terminate(nil)
+                        return
+                    }
+                    print("DIAG:", panel.layoutDiagnostics())
+                    let proc = Process()
+                    proc.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+                    proc.arguments = ["-x", "-o", "-l", String(panel.windowNumber), outPath]
+                    try? proc.run()
+                    proc.waitUntilExit()
+                    NSApp.terminate(nil)
+                }
+            }
+        }
+    }
+    private func renderPreviewSnapshots(to dir: URL) {
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let sampleURL = URL(string: "https://github.com/apple/swift-evolution/pull/2491?utm_source=slack&fbclid=demo")!
+
+        func writeSnapshot(name: String, dark: Bool) {
+            let content = PickerRootView(controller: pickerController, showFallbackBorder: true, onMeasuredHeightChange: { _ in })
+                .background(
+                    ZStack {
+                        RoundedRectangle(cornerRadius: SpotlightGlassPanel.cornerRadius, style: .continuous)
+                            .fill(
+                                dark
+                                    ? Color(red: 0.11, green: 0.12, blue: 0.15, opacity: 0.86)
+                                    : Color(red: 0.97, green: 0.975, blue: 0.99, opacity: 0.88)
+                            )
+                        RoundedRectangle(cornerRadius: SpotlightGlassPanel.cornerRadius, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: dark
+                                        ? [Color.white.opacity(0.08), Color.clear, Color.black.opacity(0.14)]
+                                        : [Color.white.opacity(0.55), Color.clear, Color.black.opacity(0.03)],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+                    }
+                )
+                .clipShape(RoundedRectangle(cornerRadius: SpotlightGlassPanel.cornerRadius, style: .continuous))
+                .shadow(color: .black.opacity(dark ? 0.45 : 0.18), radius: 26, y: 14)
+                .padding(40)
+                .background(
+                    ZStack {
+                        LinearGradient(
+                            colors: dark
+                                ? [Color(red: 0.06, green: 0.07, blue: 0.10), Color(red: 0.11, green: 0.12, blue: 0.16)]
+                                : [Color(red: 0.87, green: 0.89, blue: 0.93), Color(red: 0.93, green: 0.93, blue: 0.96)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                        RadialGradient(
+                            colors: dark
+                                ? [Color.white.opacity(0.08), Color.clear]
+                                : [Color(red: 0.25, green: 0.45, blue: 0.85, opacity: 0.10), Color.clear],
+                            center: .topTrailing,
+                            startRadius: 10,
+                            endRadius: 340
+                        )
+                    }
+                )
+                .environment(\.colorScheme, dark ? .dark : .light)
+                .environment(\.controlActiveState, .key)
+
+            let renderer = ImageRenderer(content: content)
+            renderer.scale = 2.0
+            if let cgImage = renderer.cgImage {
+                let rep = NSBitmapImageRep(cgImage: cgImage)
+                if let png = rep.representation(using: .png, properties: [:]) {
+                    try? png.write(to: dir.appendingPathComponent(name))
+                }
+            }
+        }
+
+        // 1. Main browsers picker (Dark & Light)
+        pickerController.present(url: sampleURL)
+        writeSnapshot(name: "picker-browsers-dark.png", dark: true)
+        writeSnapshot(name: "picker-browsers-light.png", dark: false)
+
+        // 2. Chrome Profiles drawer (⌘2 -> ↓)
+        if let chromeIdx = pickerController.state.browsers.firstIndex(where: \.supportsProfiles) {
+            pickerController.send(.digit(chromeIdx + 1, command: true))
+            pickerController.send(.moveDown)
+            writeSnapshot(name: "picker-profiles-dark.png", dark: true)
+
+            // 3. Permission required state (real macOS EPERM fallback)
+            let chrome = pickerController.state.browsers[chromeIdx]
+            let expected = profileRepository.expectedDirectoryURL(for: chrome)
+                ?? URL(fileURLWithPath: "/Users/me/Library/Application Support/Google/Chrome")
+            pickerController.send(.profilesLoaded(browserID: chrome.id, state: .permissionRequired(expectedDirectoryURL: expected)))
+            writeSnapshot(name: "picker-permission-dark.png", dark: true)
+        }
+    }
+}
+
+extension AppDelegate: NSMenuDelegate {
+    public func menuWillOpen(_ menu: NSMenu) {
+        if let statusItem = menu.item(withTag: 100) {
+            statusItem.title = defaultBrowserStatusTitle()
+        }
+        if let setDefaultItem = menu.item(withTag: 101) {
+            setDefaultItem.isHidden = isCurrentlyDefaultBrowser()
+        }
+    }
+}
