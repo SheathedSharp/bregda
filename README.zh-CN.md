@@ -50,7 +50,16 @@
 
 系统要求：macOS 15 及以上（macOS 26 及以上启用原生 `NSGlassEffectView` 液态玻璃），Apple Silicon（`arm64`）。
 
-### 方式一：直接下载预编译版本
+### 方式一：Homebrew（推荐）
+
+```bash
+brew install --cask sheathedsharp/tap/bregda
+open /Applications/Bregda.app
+```
+
+后续升级运行 `brew upgrade --cask bregda`。
+
+### 方式二：直接下载预编译版本
 
 1. 前往 [GitHub Releases](https://github.com/SheathedSharp/bregda/releases/latest) 下载最新的 `Bregda-*-macOS-arm64.zip`。
 2. 解压后将 `Bregda.app` 拖入 `/Applications`。
@@ -61,7 +70,7 @@
    open /Applications/Bregda.app
    ```
 
-### 方式二：源码构建（无需安装 Xcode）
+### 方式三：源码构建（无需安装 Xcode）
 
 仅需 macOS Command Line Tools（Swift 6，`xcode-select --install`）：
 

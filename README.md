@@ -50,7 +50,16 @@ When you click a link in Slack, Terminal, Mail, or an editor on macOS, the link 
 
 Requirements: macOS 15 or newer (macOS 26 or newer for `NSGlassEffectView`), Apple Silicon (`arm64`).
 
-### Option 1: Download a release binary
+### Option 1: Homebrew (recommended)
+
+```bash
+brew install --cask sheathedsharp/tap/bregda
+open /Applications/Bregda.app
+```
+
+Upgrade later with `brew upgrade --cask bregda`.
+
+### Option 2: Download a release binary
 
 1. Download the latest `Bregda-*-macOS-arm64.zip` from [GitHub Releases](https://github.com/SheathedSharp/bregda/releases/latest).
 2. Unzip and drag `Bregda.app` into `/Applications`.
@@ -61,7 +70,7 @@ Requirements: macOS 15 or newer (macOS 26 or newer for `NSGlassEffectView`), App
    open /Applications/Bregda.app
    ```
 
-### Option 2: Build from source (no Xcode required)
+### Option 3: Build from source (no Xcode required)
 
 Requires Swift 6 Command Line Tools (`xcode-select --install`).
 
