@@ -1,0 +1,268 @@
+import Foundation
+import Testing
+@testable import BregdaCore
+
+@Suite struct PickerReducerTests {
+    private func initialState() -> PickerState {
+        PickerState(
+            url: TestFixtures.sampleURL,
+            browsers: [TestFixtures.safari(), TestFixtures.chrome()]
+        )
+    }
+
+    private func chromeProfiles() -> [BrowserProfile] {
+        [
+            BrowserProfile(
+                directoryName: "Default",
+                browserBundleID: "com.google.Chrome",
+                displayName: "Personal",
+                isDefault: true
+            ),
+            BrowserProfile(
+                directoryName: "Profile 1",
+                browserBundleID: "com.google.Chrome",
+                displayName: "Work"
+            ),
+        ]
+    }
+
+    @Test func digitOneLaunchesSafari() {
+        var state = initialState()
+        let (newState, effect) = PickerReducer.reduce(state: state, input: .digit(1, command: false))
+        state = newState
+        #expect(state.mode == .browsers)
+        guard case let .launch(browser, profile, url) = effect else {
+            Issue.record("Expected launch")
+            return
+        }
+        #expect(browser.bundleIdentifier == "com.apple.Safari")
+        #expect(profile == nil)
+        #expect(url == TestFixtures.sampleURL)
+    }
+
+    @Test func digitTwoLaunchesChromeDefault() {
+        let (state, effect) = PickerReducer.reduce(state: initialState(), input: .digit(2, command: false))
+        guard case let .launch(browser, profile, _) = effect else {
+            Issue.record("Expected launch")
+            return
+        }
+        #expect(browser.bundleIdentifier == "com.google.Chrome")
+        #expect(profile == nil)
+        #expect(state.feedbackMessage == nil)
+    }
+
+    @Test func commandTwoLoadsChromeProfiles() {
+        let (state, effect) = PickerReducer.reduce(state: initialState(), input: .digit(2, command: true))
+        guard case let .profiles(browserID, loadState, filter) = state.mode else {
+            Issue.record("Expected profiles mode")
+            return
+        }
+        #expect(browserID == "com.google.Chrome")
+        #expect(loadState == .loading)
+        #expect(filter == "")
+        guard case let .loadProfiles(browser) = effect else {
+            Issue.record("Expected loadProfiles")
+            return
+        }
+        #expect(browser.bundleIdentifier == "com.google.Chrome")
+    }
+
+    @Test func profileNavigationAndConfirm() {
+        var state = initialState()
+        (state, _) = PickerReducer.reduce(state: state, input: .digit(2, command: true))
+        (state, _) = PickerReducer.reduce(
+            state: state,
+            input: .profilesLoaded(browserID: "com.google.Chrome", state: .loaded(chromeProfiles()))
+        )
+        (state, _) = PickerReducer.reduce(state: state, input: .moveDown)
+        let (_, effect) = PickerReducer.reduce(state: state, input: .confirm)
+        guard case let .launch(_, profile, _) = effect else {
+            Issue.record("Expected launch")
+            return
+        }
+        #expect(profile?.directoryName == "Profile 1")
+    }
+
+    @Test func digitSelectProfileThenConfirm() {
+        var state = initialState()
+        (state, _) = PickerReducer.reduce(state: state, input: .digit(2, command: true))
+        (state, _) = PickerReducer.reduce(
+            state: state,
+            input: .profilesLoaded(browserID: "com.google.Chrome", state: .loaded(chromeProfiles()))
+        )
+        (state, _) = PickerReducer.reduce(state: state, input: .digit(2, command: false))
+        let (_, effect) = PickerReducer.reduce(state: state, input: .confirm)
+        guard case let .launch(_, profile, _) = effect else {
+            Issue.record("Expected launch")
+            return
+        }
+        #expect(profile?.directoryName == "Profile 1")
+    }
+
+    @Test func fuzzyTypingThenConfirm() {
+        var state = initialState()
+        (state, _) = PickerReducer.reduce(state: state, input: .digit(2, command: true))
+        (state, _) = PickerReducer.reduce(
+            state: state,
+            input: .profilesLoaded(browserID: "com.google.Chrome", state: .loaded(chromeProfiles()))
+        )
+        (state, _) = PickerReducer.reduce(state: state, input: .typeCharacter("w"))
+        (state, _) = PickerReducer.reduce(state: state, input: .typeCharacter("o"))
+        #expect(state.filteredProfiles.count == 1)
+        let (_, effect) = PickerReducer.reduce(state: state, input: .confirm)
+        guard case let .launch(_, profile, _) = effect else {
+            Issue.record("Expected launch")
+            return
+        }
+        #expect(profile?.displayName == "Work")
+    }
+
+    @Test func commandTwoCyclesProfiles() {
+        var state = initialState()
+        (state, _) = PickerReducer.reduce(state: state, input: .digit(2, command: true))
+        (state, _) = PickerReducer.reduce(
+            state: state,
+            input: .profilesLoaded(browserID: "com.google.Chrome", state: .loaded(chromeProfiles()))
+        )
+        let start = state.selectedProfileIndex
+        let step = PickerReducer.reduce(state: state, input: .digit(2, command: true))
+        state = step.0
+        #expect(step.1 == .none)
+        #expect(state.selectedProfileIndex == (start + 1) % 2)
+    }
+
+    @Test func commandOneOnSafariShowsFeedback() {
+        var state = initialState()
+        (state, _) = PickerReducer.reduce(state: state, input: .digit(2, command: true))
+        (state, _) = PickerReducer.reduce(
+            state: state,
+            input: .profilesLoaded(browserID: "com.google.Chrome", state: .loaded(chromeProfiles()))
+        )
+        let (newState, effect) = PickerReducer.reduce(state: state, input: .digit(1, command: true))
+        #expect(effect == .none)
+        #expect(newState.feedbackMessage == "Safari does not support profiles")
+        if case let .profiles(browserID, _, _) = newState.mode {
+            #expect(browserID == "com.google.Chrome")
+        } else {
+            Issue.record("Expected to remain in Chrome profiles mode")
+        }
+    }
+
+    @Test func setDefaultProfilePersists() {
+        var state = initialState()
+        (state, _) = PickerReducer.reduce(state: state, input: .digit(2, command: true))
+        (state, _) = PickerReducer.reduce(
+            state: state,
+            input: .profilesLoaded(browserID: "com.google.Chrome", state: .loaded(chromeProfiles()))
+        )
+        (state, _) = PickerReducer.reduce(state: state, input: .moveDown)
+        let (newState, effect) = PickerReducer.reduce(state: state, input: .setDefaultProfile)
+        guard case let .persistDefaultProfile(bundleID, directory) = effect else {
+            Issue.record("Expected persist")
+            return
+        }
+        #expect(bundleID == "com.google.Chrome")
+        #expect(directory == "Profile 1")
+        #expect(newState.feedbackMessage == "Default set to Work")
+        if case let .profiles(_, .loaded(profiles), _) = newState.mode {
+            #expect(profiles.first(where: { $0.directoryName == "Profile 1" })?.isDefault == true)
+        } else {
+            Issue.record("Expected loaded profiles")
+        }
+    }
+
+    @Test func escapeClearsFilterThenBrowsersThenDismiss() {
+        var state = initialState()
+        (state, _) = PickerReducer.reduce(state: state, input: .digit(2, command: true))
+        (state, _) = PickerReducer.reduce(
+            state: state,
+            input: .profilesLoaded(browserID: "com.google.Chrome", state: .loaded(chromeProfiles()))
+        )
+        (state, _) = PickerReducer.reduce(state: state, input: .typeCharacter("w"))
+        (state, _) = PickerReducer.reduce(state: state, input: .escape)
+        if case let .profiles(_, _, fq) = state.mode {
+            #expect(fq.isEmpty)
+        } else {
+            Issue.record("Expected profiles mode with empty filter")
+        }
+        (state, _) = PickerReducer.reduce(state: state, input: .escape)
+        #expect(state.mode == .browsers)
+        let (_, effect) = PickerReducer.reduce(state: state, input: .escape)
+        #expect(effect == .dismiss)
+    }
+
+    @Test func permissionRequiredConfirmRequestsAccess() {
+        var state = initialState()
+        (state, _) = PickerReducer.reduce(state: state, input: .digit(2, command: true))
+        let expected = URL(fileURLWithPath: "/tmp/chrome")
+        (state, _) = PickerReducer.reduce(
+            state: state,
+            input: .profilesLoaded(browserID: "com.google.Chrome", state: .permissionRequired(expectedDirectoryURL: expected))
+        )
+        let (_, effect) = PickerReducer.reduce(state: state, input: .confirm)
+        guard case let .requestProfilePermission(browser, url) = effect else {
+            Issue.record("Expected requestProfilePermission")
+            return
+        }
+        #expect(browser.bundleIdentifier == "com.google.Chrome")
+        #expect(url == expected)
+    }
+
+    @Test func setDefaultThenEscapeThenDigitTwoUsesUpdatedDefault() {
+        var state = initialState()
+        (state, _) = PickerReducer.reduce(state: state, input: .digit(2, command: true))
+        (state, _) = PickerReducer.reduce(
+            state: state,
+            input: .profilesLoaded(browserID: "com.google.Chrome", state: .loaded(chromeProfiles()))
+        )
+        (state, _) = PickerReducer.reduce(state: state, input: .moveDown)
+        (state, _) = PickerReducer.reduce(state: state, input: .setDefaultProfile)
+        (state, _) = PickerReducer.reduce(state: state, input: .escape)
+        let (_, effect) = PickerReducer.reduce(state: state, input: .digit(2, command: false))
+        guard case let .launch(browser, profile, _) = effect else {
+            Issue.record("Expected launch")
+            return
+        }
+        #expect(profile == nil)
+        #expect(browser.defaultProfileDirectory == "Profile 1")
+    }
+
+    @Test func profilesLoadedWithNonMatchingFilterKeepsIndexZero() {
+        var state = initialState()
+        (state, _) = PickerReducer.reduce(state: state, input: .digit(2, command: true))
+        (state, _) = PickerReducer.reduce(state: state, input: .typeCharacter("z"))
+        (state, _) = PickerReducer.reduce(state: state, input: .typeCharacter("z"))
+        (state, _) = PickerReducer.reduce(
+            state: state,
+            input: .profilesLoaded(browserID: "com.google.Chrome", state: .loaded(chromeProfiles()))
+        )
+        #expect(state.filteredProfiles.isEmpty)
+        #expect(state.selectedProfileIndex == 0)
+    }
+
+    @Test func toggleCleanURLStripsTrackersOnLaunchAndCopy() {
+        var state = initialState()
+        (state, _) = PickerReducer.reduce(state: state, input: .toggleCleanURL)
+        #expect(state.useCleanedURL == true)
+        let (_, launchEffect) = PickerReducer.reduce(state: state, input: .digit(1, command: false))
+        guard case let .launch(_, _, launchedURL) = launchEffect else {
+            Issue.record("Expected launch")
+            return
+        }
+        #expect(launchedURL.absoluteString == "https://example.com/path")
+
+        let (copyState, copyEffect) = PickerReducer.reduce(state: state, input: .copyURL)
+        #expect(copyState.feedbackMessage == "Copied clean URL")
+        #expect(copyEffect == .copyURL(URL(string: "https://example.com/path")!))
+    }
+
+    @Test func copyURLFeedbackAndEffect() {
+        let (state, effect) = PickerReducer.reduce(state: initialState(), input: .copyURL)
+        #expect(state.feedbackMessage == "Copied URL")
+        guard case let .copyURL(url) = effect else {
+            Issue.record("Expected copyURL effect")
+            return
+        }
+        #expect(url == TestFixtures.sampleURL)
+    }
+}
