@@ -154,12 +154,8 @@ public final class SpotlightGlassPanel: NSPanel {
     }
 
     private func installRootView() {
-        let usesNativeLiquidGlass: Bool
-        if #available(macOS 26.0, *) {
-            usesNativeLiquidGlass = true
-        } else {
-            usesNativeLiquidGlass = false
-        }
+        let glassClass = NSClassFromString("NSGlassEffectView") as? NSView.Type
+        let usesNativeLiquidGlass = glassClass != nil
 
         let rootView = PickerRootView(
             controller: controller,
@@ -176,15 +172,17 @@ public final class SpotlightGlassPanel: NSPanel {
         host.frame = NSRect(x: 0, y: 0, width: Self.defaultWidth, height: lastReportedHeight)
         self.hostingView = host
 
-        if #available(macOS 26.0, *) {
-            let glass = NSGlassEffectView(frame: host.bounds)
-            glass.style = .regular
-            glass.cornerRadius = Self.cornerRadius
+        if let glassClass {
+            // Instantiate native macOS 26+ NSGlassEffectView dynamically so Bregda compiles cleanly
+            // across macOS 15, macOS 26, and macOS 27 SDKs while using real Liquid Glass at runtime.
+            let glass = glassClass.init(frame: host.bounds)
             glass.autoresizingMask = [.width, .height]
-            if #available(macOS 27.0, *) {
-                glass.effectIsInteractive = true
+            glass.setValue(NSNumber(value: Double(Self.cornerRadius)), forKey: "cornerRadius")
+            glass.setValue(NSNumber(value: 0), forKey: "style") // NSGlassEffectView.Style.regular
+            if glass.responds(to: NSSelectorFromString("setEffectIsInteractive:")) {
+                glass.setValue(NSNumber(value: true), forKey: "effectIsInteractive")
             }
-            glass.contentView = host
+            glass.setValue(host, forKey: "contentView")
             contentView = glass
         } else {
             let visual = NSVisualEffectView(frame: host.bounds)
