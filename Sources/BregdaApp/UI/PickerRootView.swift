@@ -198,7 +198,7 @@ public struct PickerRootView: View {
                             controller.send(.clickBrowser(index))
                         },
                         onOpenProfiles: {
-                            controller.send(.digit(index + 1, command: true))
+                            controller.send(.openBrowserProfiles(slot: index + 1))
                         },
                         onHover: { hovering in
                             if hovering {
@@ -571,11 +571,12 @@ public struct PickerRootView: View {
     private var footerHints: some View {
         switch controller.state.mode {
         case .browsers:
+            let maxSlot = max(1, min(9, controller.state.browsers.count))
             let chromeSlot = controller.state.browsers.firstIndex(where: \.supportsProfiles).map { $0 + 1 }
             HStack(spacing: 12) {
-                hintPair("1–\(max(1, min(9, controller.state.browsers.count)))", "Open")
+                hintPair(maxSlot == 1 ? "⌘1" : "⌘1–⌘\(maxSlot)", "Open")
                 if let slot = chromeSlot {
-                    hintPair("⌘\(slot)", "Profiles")
+                    hintPair("⌘⇧\(slot)", "Profiles")
                 }
                 hintPair("⌘C", "Copy")
                 hintPair("Esc", "Close")
@@ -649,7 +650,7 @@ private struct BrowserRowView: View {
                 if browser.supportsProfiles, let slot = slotNumber {
                     Button(action: onOpenProfiles) {
                         HStack(spacing: 4) {
-                            Text("⌘\(slot)")
+                            Text("⌘⇧\(slot)")
                                 .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                             Text("Profiles")
                                 .font(.system(size: 10.5, weight: .medium))
@@ -673,11 +674,11 @@ private struct BrowserRowView: View {
                         .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
                     }
                     .buttonStyle(.plain)
-                    .help("Choose \(browser.name) profile (⌘\(slot))")
+                    .help("Choose \(browser.name) profile (⌘⇧\(slot))")
                 }
 
                 if let slot = slotNumber {
-                    KeycapBadge(text: "\(slot)", emphasized: isSelected)
+                    KeycapBadge(text: "⌘\(slot)", emphasized: isSelected)
                 }
             }
         }

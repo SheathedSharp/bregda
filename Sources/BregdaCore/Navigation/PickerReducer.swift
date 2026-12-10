@@ -83,7 +83,9 @@ public struct PickerState: Equatable, Sendable {
 }
 
 public enum PickerInput: Sendable, Equatable {
-    case digit(Int, command: Bool)
+    case launchBrowser(slot: Int)
+    case openBrowserProfiles(slot: Int)
+    case selectProfileSlot(Int)
     case moveUp
     case moveDown
     case confirm
@@ -159,6 +161,10 @@ public enum PickerReducer {
                 : "Using original URL"
             return (state, .none)
 
+        case let .launchBrowser(slot):
+            guard slot >= 1, slot <= state.browsers.count else { return (state, .none) }
+            return (state, .launch(browser: state.browsers[slot - 1], profile: nil, url: state.effectiveURL))
+
         default:
             break
         }
@@ -176,13 +182,9 @@ public enum PickerReducer {
 
     private static func reduceBrowsers(state: inout PickerState, input: PickerInput) -> PickerEffect {
         switch input {
-        case let .digit(n, command: false):
-            guard n >= 1, n <= state.browsers.count else { return .none }
-            return .launch(browser: state.browsers[n - 1], profile: nil, url: state.effectiveURL)
-
-        case let .digit(n, command: true):
-            guard n >= 1, n <= state.browsers.count else { return .none }
-            return drillIntoProfiles(state: &state, index: n - 1)
+        case let .openBrowserProfiles(slot):
+            guard slot >= 1, slot <= state.browsers.count else { return .none }
+            return drillIntoProfiles(state: &state, index: slot - 1)
 
         case .drillIn:
             guard !state.browsers.isEmpty else { return .none }
@@ -237,26 +239,26 @@ public enum PickerReducer {
             state.selectedProfileIndex = filtered.isEmpty ? 0 : indexOfDefaultProfile(in: filtered)
             return .none
 
-        case let .digit(n, command: true):
-            guard n >= 1, n <= state.browsers.count else { return .none }
-            let browser = state.browsers[n - 1]
+        case let .openBrowserProfiles(slot):
+            guard slot >= 1, slot <= state.browsers.count else { return .none }
+            let browser = state.browsers[slot - 1]
             if browser.id == browserID {
                 let filtered = state.filteredProfiles
                 guard !filtered.isEmpty else { return .none }
                 state.selectedProfileIndex = (state.selectedProfileIndex + 1) % filtered.count
                 return .none
             }
-            return drillIntoProfiles(state: &state, index: n - 1)
+            return drillIntoProfiles(state: &state, index: slot - 1)
 
-        case let .digit(n, command: false):
+        case let .selectProfileSlot(slot):
             if !filterQuery.isEmpty {
-                state.mode = .profiles(browserID: browserID, loadState: loadState, filterQuery: filterQuery + String(n))
+                state.mode = .profiles(browserID: browserID, loadState: loadState, filterQuery: filterQuery + String(slot))
                 state.selectedProfileIndex = 0
                 return .none
             }
             let filtered = state.filteredProfiles
-            guard n >= 1, n <= filtered.count else { return .none }
-            state.selectedProfileIndex = n - 1
+            guard slot >= 1, slot <= filtered.count else { return .none }
+            state.selectedProfileIndex = slot - 1
             return .none
 
         case let .typeCharacter(ch):

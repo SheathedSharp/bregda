@@ -325,7 +325,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                let chromeIdx = pickerController.state.browsers.firstIndex(where: \.supportsProfiles)
             {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
-                    self?.pickerController.send(.digit(chromeIdx + 1, command: true))
+                    self?.pickerController.send(.openBrowserProfiles(slot: chromeIdx + 1))
                 }
             }
             if let captureIdx = args.firstIndex(of: "--capture-window"),
@@ -416,7 +416,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // 2. Chrome Profiles drawer (⌘2 -> ↓)
         if let chromeIdx = pickerController.state.browsers.firstIndex(where: \.supportsProfiles) {
-            pickerController.send(.digit(chromeIdx + 1, command: true))
+            pickerController.send(.openBrowserProfiles(slot: chromeIdx + 1))
             pickerController.send(.moveDown)
             writeSnapshot(name: "picker-profiles-dark.png", dark: true)
 

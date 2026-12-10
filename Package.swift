@@ -13,6 +13,9 @@ let package = Package(
             name: "BregdaCore",
             swiftSettings: [
                 .enableUpcomingFeature("StrictConcurrency"),
+            ],
+            linkerSettings: [
+                .linkedFramework("AppKit"),
             ]
         ),
         .executableTarget(

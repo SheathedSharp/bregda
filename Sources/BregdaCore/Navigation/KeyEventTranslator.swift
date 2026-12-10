@@ -1,7 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
 import Foundation
-import BregdaCore
 
 public enum PanelCommand: Equatable, Sendable {
     case picker(PickerInput)
@@ -41,14 +40,17 @@ public enum KeyEventTranslator {
     ) -> PanelCommand? {
         let flags = modifierFlags.intersection([.command, .option, .control, .shift])
         let hasCommand = flags.contains(.command)
+        let hasShift = flags.contains(.shift)
         let hasControl = flags.contains(.control)
         let hasOption = flags.contains(.option)
 
-        // Command shortcuts (work in all IME layouts via physical keyCode)
         if hasCommand && !hasControl && !hasOption {
             if let digit = digitKeyCodes[keyCode] {
-                return .picker(.digit(digit, command: true))
+                return hasShift
+                    ? .picker(.openBrowserProfiles(slot: digit))
+                    : .picker(.launchBrowser(slot: digit))
             }
+            guard !hasShift else { return nil }
             switch Int(keyCode) {
             case kVK_ANSI_C:
                 return .picker(.copyURL)
@@ -66,8 +68,7 @@ public enum KeyEventTranslator {
             }
         }
 
-        // Emacs / terminal Ctrl+N / Ctrl+P navigation
-        if hasControl && !hasCommand && !hasOption {
+        if hasControl && !hasCommand && !hasOption && !hasShift {
             switch Int(keyCode) {
             case kVK_ANSI_N:
                 return .picker(.moveDown)
@@ -82,7 +83,6 @@ public enum KeyEventTranslator {
             return nil
         }
 
-        // Core structural keys
         switch Int(keyCode) {
         case kVK_Escape:
             return .picker(.escape)
@@ -111,15 +111,18 @@ public enum KeyEventTranslator {
             break
         }
 
-        // Digits 1...9 (unmodified, no Shift so !@# aren't confused)
-        if !flags.contains(.shift), let digit = digitKeyCodes[keyCode] {
-            return .picker(.digit(digit, command: false))
+        if !hasShift, let digit = digitKeyCodes[keyCode] {
+            if case .profiles = mode {
+                return .picker(.selectProfileSlot(digit))
+            }
+            if case .browsers = mode {
+                return nil
+            }
         }
 
         switch mode {
         case .browsers:
-            // Vim-style navigation in browser list when unmodified
-            if !flags.contains(.shift) {
+            if !hasShift {
                 switch Int(keyCode) {
                 case kVK_ANSI_J:
                     return .picker(.moveDown)
@@ -134,7 +137,6 @@ public enum KeyEventTranslator {
             return nil
 
         case .profiles:
-            // Live Spotlight filtering in profile list
             guard let chars = characters ?? charactersIgnoringModifiers,
                   chars.count == 1,
                   let ch = chars.first,

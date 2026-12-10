@@ -246,15 +246,17 @@ public struct PreferencesView: View {
 
     private var browserOrderSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            sectionHeader("Browser Shortcuts", subtitle: "Order determines keys 1–9 and ⌘1–⌘9")
+            sectionHeader("Browser Shortcuts", subtitle: "Order determines keys ⌘1–⌘9 (open) and ⌘⇧1–⌘⇧9 (profiles)")
 
             VStack(spacing: 0) {
                 ForEach(Array(viewModel.discovery.activeBrowsers.enumerated()), id: \.element.id) { index, browser in
+                    let slotLabel = "⌘\(index + 1)"
                     HStack(spacing: 10) {
-                        Text("\(index + 1)")
+                        Text(slotLabel)
                             .font(.system(size: 11, weight: .semibold, design: .monospaced))
                             .foregroundStyle(.secondary)
-                            .frame(width: 20, height: 20)
+                            .frame(minWidth: 26, minHeight: 20, maxHeight: 20)
+                            .padding(.horizontal, 4)
                             .background(RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.07)))
 
                         Image(nsImage: NSWorkspace.shared.icon(forFile: browser.appURL.path))
@@ -327,7 +329,7 @@ public struct PreferencesView: View {
     private var chromiumProfilesSection: some View {
         let profileBrowsers = viewModel.discovery.activeBrowsers.filter(\.supportsProfiles)
         return VStack(alignment: .leading, spacing: 8) {
-            sectionHeader("Chrome & Chromium Profiles", subtitle: "Choose the default profile used when pressing a plain digit")
+            sectionHeader("Chrome & Chromium Profiles", subtitle: "Choose the default profile used when pressing ⌘1–⌘9")
 
             if profileBrowsers.isEmpty {
                 Text("No Chromium browsers installed.")
