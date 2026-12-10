@@ -26,11 +26,11 @@
 
 When you click a link in Slack, Terminal, Mail, or an editor on macOS, the link lands in whichever browser window happened to be focused last. If you keep Safari for personal reading and several Google Chrome profiles for work, staging, and side projects, every external link becomes guesswork.
 
-**Bregda** registers as your default browser and stays invisible in the menu bar until a URL arrives. A Spotlight-sized glass panel opens under your cursor: press `1` for Safari, press `2` for Chrome's default profile, or press `⌘2` to step into Chrome's profiles, pick one, and press `Enter`. No routing rule engine to maintain, no browser extensions to install, and no Dock icon.
+**Bregda** registers as your default browser and stays invisible in the menu bar until a URL arrives. A Spotlight-sized glass panel opens under your cursor with a native editable URL bar (click or drag to select any substring, `⌘L` to edit). Press `⌘1` for Safari, `⌘2` for Chrome's default profile, or `⌘⇧2` to step into Chrome's profiles, pick one, and press `Enter`. Open the picker anytime from the menu bar or global shortcut (default `⌃⌥B`, customizable in **Preferences**); `⌘V` pastes a URL from the clipboard when the bar is not focused. No routing rule engine to maintain, no browser extensions to install, and no Dock icon.
 
 ## Interface
 
-| Browsers (`1` Safari, `2` Chrome, `⌘2` Profiles) | Chrome profiles (`⌘2`, then `↑`/`↓` or type to filter, then `Enter`) |
+| Browsers (`⌘1` Safari, `⌘2` Chrome, `⌘⇧2` Profiles) | Chrome profiles (`⌘⇧2`, then `↑`/`↓` or type to filter, then `Enter`) |
 |---|---|
 | ![Bregda browser picker in dark mode](assets/picker-browsers-dark.png) | ![Bregda Chrome profiles view in dark mode](assets/picker-profiles-dark.png) |
 
@@ -40,9 +40,10 @@ When you click a link in Slack, Terminal, Mail, or an editor on macOS, the link 
 
 ## Design principles
 
-- **One key to open.** Press `1` through `9` to open the URL immediately in that browser. For Chromium browsers, the plain digit uses your pinned default profile or the browser's active profile.
-- **Command plus digit for profiles.** Press `⌘2` to expand Chrome's profile list in place. Type any characters to filter by display name, email, or directory (`Profile 1`), then press `Enter`.
-- **IME-safe shortcuts.** `KeyEventTranslator` maps digits and Command shortcuts by physical ANSI and numpad keycodes, so `1`, `2`, and `⌘2` still fire when a Chinese or Japanese input method is active.
+- **Command-digit to open.** Press `⌘1` through `⌘9` to open the URL immediately in that browser. For Chromium browsers, the shortcut uses your pinned default profile or the browser's active profile.
+- **Command-Shift-digit for profiles.** Press `⌘⇧2` to expand Chrome's profile list in place. Type any characters to filter by display name, email, or directory (`Profile 1`), then press `Enter`.
+- **Inline URL editing.** The header URL is a native AppKit field: select and tweak hosts or paths without dragging the panel; `⌘L` focuses and selects all; `⌘V` pastes a detected URL when not editing.
+- **IME-safe shortcuts.** `KeyEventTranslator` maps digits and Command shortcuts by physical ANSI and numpad keycodes, so `⌘1`, `⌘2`, and `⌘⇧2` still fire when a Chinese or Japanese input method is active.
 - **Native Liquid Glass.** `SpotlightGlassPanel` hosts SwiftUI inside `NSGlassEffectView` on macOS 26 and newer, and falls back to `NSVisualEffectView` on macOS 15.
 - **Noise-free browser discovery.** `BrowserDiscovery` filters out Bregda itself, other pickers such as Velja or Finicky, Playwright's `Google Chrome for Testing.app`, and non-browser apps that register `https` (you can still enable those under **Preferences**).
 
@@ -85,16 +86,20 @@ open /Applications/Bregda.app
 ### First-time setup
 
 1. Click the Bregda mark in the menu bar and select **Set Bregda as Default Browser** (or pick **Bregda** under **System Settings > Desktop & Dock > Default web browser**).
-2. Press `⌘2` on any link (or open **Preferences**) and confirm **Grant Access** once so macOS allows Bregda to read Chrome's `Local State`.
+2. Press `⌘⇧2` on any link (or open **Preferences**) and confirm **Grant Access** once so macOS allows Bregda to read Chrome's `Local State`.
 
 ## Keyboard shortcuts
+
+Global **Open Picker** (summons Bregda from any app with your clipboard URL or an editable input): default `⌃⌥B`, customizable under **Preferences → Open Picker Shortcut**.
 
 ### Browser list
 
 | Key | Action |
 |---|---|
-| `1` to `9` | Open the link in that browser (uses the default profile for Chromium browsers) |
-| `⌘1` to `⌘9` | Focus that browser's profile list |
+| `⌘1` to `⌘9` | Open the link in that browser (uses the default profile for Chromium browsers) |
+| `⌘⇧1` to `⌘⇧9` | Open that browser's profile list |
+| `⌘L` | Edit URL (focus header field, select all) |
+| `⌘V` | Paste URL from clipboard into the picker |
 | `↑` / `↓`, `j` / `k`, `Ctrl+P` / `Ctrl+N` | Move the browser selection |
 | `→` or `Tab` | Open the selected browser's profile list |
 | `Enter` | Open the link in the selected browser |
@@ -102,6 +107,16 @@ open /Applications/Bregda.app
 | `⌘T` | Toggle tracking parameter stripping (`utm_*`, `fbclid`, `gclid`, `spm`, `vd_source`, `si`, `igshid`) |
 | `⌘,` | Open Preferences |
 | `Esc` | Dismiss Bregda and return focus to the previous app |
+
+### URL editing (header field focused)
+
+| Key | Action |
+|---|---|
+| `⌘1` to `⌘9` | Open in browser (commits valid URL first) |
+| `⌘⇧1` to `⌘⇧9` | Open profiles for that browser |
+| `↵`, `↓`, or `Tab` | Done editing (commit) |
+| `Esc` | Cancel edit (restore last valid URL, or dismiss if opened empty) |
+| `⌘A` / `⌘C` / `⌘V` / `⌘X` / `⌘Z` | Native text editing via AppKit |
 
 ### Profile list
 
@@ -111,8 +126,8 @@ open /Applications/Bregda.app
 | `1` to `9` | Select profile 1 through 9 when the filter is empty |
 | Any character | Filter profiles by display name, account email, or directory name |
 | `Enter` | Open the link in the selected profile |
-| `⌘D` | Pin the selected profile as that browser's default for plain digit launches |
-| `⌘2` (same browser) | Cycle to the next profile |
+| `⌘D` | Pin the selected profile as that browser's default for `⌘1`–`⌘9` launches |
+| `⌘⇧2` (same browser) | Cycle to the next profile |
 | `Esc`, `←`, or `Backspace` (empty filter) | Return to the browser list |
 
 ## How Chrome profile switching works
