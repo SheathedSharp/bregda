@@ -5,24 +5,28 @@ import SwiftUI
 public struct PickerRootView: View {
     @Bindable var controller: PickerController
     var showFallbackBorder: Bool
+    var useStaticPreviewHeader: Bool
     var onMeasuredHeightChange: (CGFloat) -> Void
 
     public init(
         controller: PickerController,
         showFallbackBorder: Bool = false,
+        useStaticPreviewHeader: Bool = false,
         onMeasuredHeightChange: @escaping (CGFloat) -> Void
     ) {
         self.controller = controller
         self.showFallbackBorder = showFallbackBorder
+        self.useStaticPreviewHeader = useStaticPreviewHeader
         self.onMeasuredHeightChange = onMeasuredHeightChange
     }
 
-    private var formatted: FormattedURL {
+    private var formatted: FormattedURL? {
         controller.state.formattedURL
     }
 
     private var displayedPath: String {
-        controller.state.useCleanedURL ? formatted.cleanDisplayPath : formatted.displayPath
+        guard let formatted else { return "" }
+        return controller.state.useCleanedURL ? formatted.cleanDisplayPath : formatted.displayPath
     }
 
     public var body: some View {
@@ -100,39 +104,77 @@ public struct PickerRootView: View {
         HStack(spacing: 10) {
             ZStack {
                 Circle()
-                    .fill(formatted.isSecure ? Color.green.opacity(0.16) : Color.primary.opacity(0.08))
+                    .fill(urlHeaderIconSecure ? Color.green.opacity(0.16) : Color.primary.opacity(0.08))
                     .frame(width: 24, height: 24)
                 Image(systemName: urlHeaderIconName)
                     .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(formatted.isSecure ? Color.green : Color.secondary)
+                    .foregroundStyle(urlHeaderIconSecure ? Color.green : Color.secondary)
             }
 
-            HStack(alignment: .firstTextBaseline, spacing: 5) {
-                Text(formatted.displayHost.isEmpty ? controller.state.url.absoluteString : formatted.displayHost)
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .layoutPriority(2)
+            Group {
+                if useStaticPreviewHeader {
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        let hostText = formatted?.displayHost.isEmpty == false
+                            ? formatted!.displayHost
+                            : (controller.state.url?.absoluteString ?? "")
+                        Text(hostText)
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .layoutPriority(2)
 
-                if !displayedPath.isEmpty {
-                    Text(displayedPath)
-                        .font(.system(size: 12, weight: .regular, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .layoutPriority(1)
+                        if !displayedPath.isEmpty {
+                            Text(displayedPath)
+                                .font(.system(size: 12, weight: .regular, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .layoutPriority(1)
+                        }
+                    }
+                } else {
+                    EditableURLField(
+                        text: controller.state.rawURLText,
+                        displayURL: controller.state.effectiveURL,
+                        isEditing: controller.state.isEditingURL,
+                        focusRequestID: controller.urlFocusRequestID,
+                        selectAllOnFocus: controller.urlSelectAllOnFocus,
+                        resignFocusRequestID: controller.urlResignFocusRequestID,
+                        onTextChange: { controller.send(.updateURLDraft($0)) },
+                        onBeginEditing: {
+                            if !controller.state.isEditingURL {
+                                controller.send(.beginEditingURL)
+                            }
+                        },
+                        onEndEditing: {
+                            if controller.state.isEditingURL {
+                                controller.send(.commitURLEdit)
+                            }
+                        }
+                    )
+                    .frame(height: 18)
+                    .padding(.horizontal, 6)
+                    .frame(height: 26)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(controller.state.isEditingURL ? Color.primary.opacity(0.08) : Color.clear)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(urlFieldBorderColor, lineWidth: 1)
+                    )
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            if formatted.trackingParameterCount > 0 {
+            if (formatted?.trackingParameterCount ?? 0) > 0 {
                 Button {
                     controller.send(.toggleCleanURL)
                 } label: {
                     HStack(spacing: 3) {
                         Image(systemName: controller.state.useCleanedURL ? "sparkles" : "line.3.horizontal.decrease")
                             .font(.system(size: 9.5, weight: .semibold))
-                        Text("-\(formatted.trackingParameterCount)")
+                        Text("-\(formatted!.trackingParameterCount)")
                             .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                     }
                     .padding(.horizontal, 7)
@@ -154,6 +196,19 @@ public struct PickerRootView: View {
                 .help("Toggle tracking parameter removal (⌘T)")
             }
 
+            if !controller.state.isEditingURL {
+                Button {
+                    controller.focusURLEditor(selectAll: true)
+                } label: {
+                    Image(systemName: "pencil")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Color.secondary)
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(.plain)
+                .help("Edit URL (⌘L)")
+            }
+
             Button {
                 controller.send(.copyURL)
             } label: {
@@ -168,16 +223,35 @@ public struct PickerRootView: View {
             }
             .buttonStyle(.plain)
             .help("Copy URL (⌘C)")
+            .disabled(controller.state.effectiveURL == nil)
+            .opacity(controller.state.effectiveURL == nil ? 0.45 : 1)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
     }
 
+    private var urlFieldBorderColor: Color {
+        if controller.state.isURLDraftInvalid {
+            return Color.orange.opacity(0.75)
+        }
+        if controller.state.isEditingURL {
+            return Color.accentColor.opacity(0.65)
+        }
+        return Color.clear
+    }
+
+    private var urlHeaderIconSecure: Bool {
+        formatted?.isSecure == true
+    }
+
     private var urlHeaderIconName: String {
-        if controller.state.url.isFileURL {
+        guard let url = controller.state.url else {
+            return "link"
+        }
+        if url.isFileURL {
             return "doc.text"
         }
-        return formatted.isSecure ? "lock.fill" : "globe"
+        return formatted?.isSecure == true ? "lock.fill" : "globe"
     }
 
     // MARK: - Browsers List
@@ -190,47 +264,50 @@ public struct PickerRootView: View {
                 emptyBrowsersState
                     .padding(.horizontal, 8)
                     .padding(.vertical, 8)
-            } else {
-                let contentHeight = CGFloat(count) * 50 + CGFloat(max(0, count - 1)) * 3 + 16
-                let isScrollable = contentHeight > 370
+            } else if count > 7 && !useStaticPreviewHeader {
                 ScrollViewReader { proxy in
-                    ScrollView(.vertical, showsIndicators: isScrollable) {
-                        VStack(spacing: 3) {
-                            ForEach(Array(browsers.enumerated()), id: \.element.id) { index, browser in
-                                BrowserRowView(
-                                    browser: browser,
-                                    icon: controller.icon(for: browser),
-                                    slotNumber: index < 9 ? index + 1 : nil,
-                                    isSelected: controller.state.selectedBrowserIndex == index,
-                                    profileSummary: controller.profileSummary(for: browser),
-                                    onSelect: {
-                                        controller.send(.clickBrowser(index))
-                                    },
-                                    onOpenProfiles: {
-                                        controller.send(.openBrowserProfiles(slot: index + 1))
-                                    },
-                                    onHover: { hovering in
-                                        if hovering {
-                                            controller.handleHoverBrowser(index)
-                                        }
-                                    }
-                                )
-                                .id(browser.id)
-                            }
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 8)
+                    ScrollView(.vertical, showsIndicators: true) {
+                        browserRowsStack(browsers: browsers)
                     }
-                    .scrollDisabled(!isScrollable)
-                    .frame(height: min(contentHeight, 370))
+                    .frame(height: 370)
                     .onChange(of: controller.state.selectedBrowserIndex, initial: true) { _, newIndex in
                         guard newIndex >= 0, newIndex < count else { return }
                         let anchor: UnitPoint? = newIndex == 0 ? .top : (newIndex == count - 1 ? .bottom : nil)
                         proxy.scrollTo(browsers[newIndex].id, anchor: anchor)
                     }
                 }
+            } else {
+                browserRowsStack(browsers: browsers)
             }
         }
+    }
+
+    private func browserRowsStack(browsers: [BrowserApp]) -> some View {
+        VStack(spacing: 3) {
+            ForEach(Array(browsers.enumerated()), id: \.element.id) { index, browser in
+                BrowserRowView(
+                    browser: browser,
+                    icon: controller.icon(for: browser),
+                    slotNumber: index < 9 ? index + 1 : nil,
+                    isSelected: controller.state.selectedBrowserIndex == index,
+                    profileSummary: controller.profileSummary(for: browser),
+                    onSelect: {
+                        controller.send(.clickBrowser(index))
+                    },
+                    onOpenProfiles: {
+                        controller.send(.openBrowserProfiles(slot: index + 1))
+                    },
+                    onHover: { hovering in
+                        if hovering {
+                            controller.handleHoverBrowser(index)
+                        }
+                    }
+                )
+                .id(browser.id)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 8)
     }
 
     private var emptyBrowsersState: some View {
@@ -292,34 +369,12 @@ public struct PickerRootView: View {
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 24)
-                    } else {
-                        let contentHeight = CGFloat(filtered.count) * 47 + CGFloat(max(0, filtered.count - 1)) * 3 + 12
-                        let isScrollable = contentHeight > 312
+                    } else if filtered.count > 6 && !useStaticPreviewHeader {
                         ScrollViewReader { proxy in
-                            ScrollView(.vertical, showsIndicators: isScrollable) {
-                                VStack(spacing: 3) {
-                                    ForEach(Array(filtered.enumerated()), id: \.element.id) { index, profile in
-                                        ProfileRowView(
-                                            profile: profile,
-                                            slotNumber: index < 9 ? index + 1 : nil,
-                                            isSelected: controller.state.selectedProfileIndex == index,
-                                            onSelect: {
-                                                controller.send(.clickProfile(index))
-                                            },
-                                            onHover: { hovering in
-                                                if hovering {
-                                                    controller.handleHoverProfile(index)
-                                                }
-                                            }
-                                        )
-                                        .id(profile.id)
-                                    }
-                                }
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 6)
+                            ScrollView(.vertical, showsIndicators: true) {
+                                profileRowsStack(filtered: filtered)
                             }
-                            .scrollDisabled(!isScrollable)
-                            .frame(height: min(contentHeight, 312))
+                            .frame(height: 312)
                             .onChange(of: controller.state.selectedProfileIndex, initial: true) { _, newIndex in
                                 scrollToSelectedProfile(newIndex, filtered: filtered, proxy: proxy)
                             }
@@ -330,6 +385,8 @@ public struct PickerRootView: View {
                                 scrollToSelectedProfile(controller.state.selectedProfileIndex, filtered: filtered, proxy: proxy)
                             }
                         }
+                    } else {
+                        profileRowsStack(filtered: filtered)
                     }
 
                 case let .permissionRequired(expectedURL):
@@ -369,6 +426,29 @@ public struct PickerRootView: View {
                 }
             }
         }
+    }
+
+    private func profileRowsStack(filtered: [BrowserProfile]) -> some View {
+        VStack(spacing: 3) {
+            ForEach(Array(filtered.enumerated()), id: \.element.id) { index, profile in
+                ProfileRowView(
+                    profile: profile,
+                    slotNumber: index < 9 ? index + 1 : nil,
+                    isSelected: controller.state.selectedProfileIndex == index,
+                    onSelect: {
+                        controller.send(.clickProfile(index))
+                    },
+                    onHover: { hovering in
+                        if hovering {
+                            controller.handleHoverProfile(index)
+                        }
+                    }
+                )
+                .id(profile.id)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
     }
 
     private func scrollToSelectedProfile(
@@ -584,25 +664,39 @@ public struct PickerRootView: View {
 
     @ViewBuilder
     private var footerHints: some View {
-        switch controller.state.mode {
-        case .browsers:
+        if controller.state.isEditingURL {
             let maxSlot = max(1, min(9, controller.state.browsers.count))
             let chromeSlot = controller.state.browsers.firstIndex(where: \.supportsProfiles).map { $0 + 1 }
             HStack(spacing: 12) {
+                hintPair("↵", "Done")
                 hintPair(maxSlot == 1 ? "⌘1" : "⌘1–⌘\(maxSlot)", "Open")
                 if let slot = chromeSlot {
                     hintPair("⌘⇧\(slot)", "Profiles")
                 }
-                hintPair("⌘C", "Copy")
-                hintPair("Esc", "Close")
+                hintPair("Esc", "Cancel")
             }
+        } else {
+            switch controller.state.mode {
+            case .browsers:
+                let maxSlot = max(1, min(9, controller.state.browsers.count))
+                let chromeSlot = controller.state.browsers.firstIndex(where: \.supportsProfiles).map { $0 + 1 }
+                HStack(spacing: 12) {
+                    hintPair(maxSlot == 1 ? "⌘1" : "⌘1–⌘\(maxSlot)", "Open")
+                    if let slot = chromeSlot {
+                        hintPair("⌘⇧\(slot)", "Profiles")
+                    }
+                    hintPair("⌘L", "Edit")
+                    hintPair("⌘C", "Copy")
+                    hintPair("Esc", "Close")
+                }
 
-        case .profiles:
+            case .profiles:
             HStack(spacing: 12) {
                 hintPair("↑↓", "Select")
                 hintPair("↵", "Open")
                 hintPair("⌘D", "Default")
                 hintPair("Esc", "Back")
+            }
             }
         }
     }

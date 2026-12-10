@@ -24,6 +24,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     public func applicationDidFinishLaunching(_ notification: Notification) {
         hasFinishedLaunching = true
         NSApp.setActivationPolicy(.accessory)
+        installMainMenu()
 
         setupPickerController()
         setupStatusItem()
@@ -64,12 +65,41 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !flag {
-            openPickerFromClipboardOrSample()
+            openPickerFromClipboard()
         }
         return true
     }
 
     // MARK: - Setup
+
+    private func installMainMenu() {
+        let mainMenu = NSMenu()
+
+        let appMenuItem = NSMenuItem()
+        mainMenu.addItem(appMenuItem)
+        let appMenu = NSMenu()
+        appMenuItem.submenu = appMenu
+        appMenu.addItem(withTitle: "Quit Bregda", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+
+        let editMenuItem = NSMenuItem()
+        editMenuItem.title = "Edit"
+        mainMenu.addItem(editMenuItem)
+        let editMenu = NSMenu(title: "Edit")
+        editMenuItem.submenu = editMenu
+
+        editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        let redoItem = editMenu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        redoItem.keyEquivalentModifierMask = [.command, .shift]
+
+        editMenu.addItem(NSMenuItem.separator())
+
+        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+
+        NSApp.mainMenu = mainMenu
+    }
 
     private func setupPickerController() {
         pickerController.onDismiss = { [weak self] shouldHide in
@@ -165,7 +195,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let openClipboardItem = NSMenuItem(
             title: "Open Picker…",
-            action: #selector(openPickerFromClipboardOrSample),
+            action: #selector(openPickerFromClipboard),
             keyEquivalent: ""
         )
         openClipboardItem.target = self
@@ -194,7 +224,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Picker Presentation
 
-    public func presentPicker(for url: URL) {
+    public func presentPicker(for url: URL?) {
         if panel == nil {
             panel = SpotlightGlassPanel(controller: pickerController)
         }
@@ -207,7 +237,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             panel.dismiss(hideApp: true)
             return
         }
-        openPickerFromClipboardOrSample()
+        openPickerFromClipboard()
     }
 
     private func syncOpenPickerMenuItemShortcut() {
@@ -225,20 +255,22 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    @objc private func openPickerFromClipboardOrSample() {
-        let pasteboardURL: URL? = NSPasteboard.general
-            .string(forType: .string)
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .flatMap { str -> URL? in
-                guard let url = URL(string: str),
-                      let scheme = url.scheme?.lowercased(),
-                      scheme == "http" || scheme == "https"
-                else { return nil }
-                return url
-            }
+    @objc private func openPickerFromClipboard() {
+        presentPicker(for: readClipboardURL())
+    }
 
-        let target = pasteboardURL ?? URL(string: "https://github.com/apple/swift-evolution?utm_source=bregda&utm_medium=demo")!
-        presentPicker(for: target)
+    private func readClipboardURL() -> URL? {
+        if let text = NSPasteboard.general.string(forType: .string),
+           let parsed = URLInputParser.parse(text)
+        {
+            return parsed
+        }
+        if let text = NSPasteboard.general.string(forType: .URL),
+           let parsed = URLInputParser.parse(text)
+        {
+            return parsed
+        }
+        return nil
     }
 
     // MARK: - Preferences
@@ -400,7 +432,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let sampleURL = URL(string: "https://github.com/apple/swift-evolution/pull/2491?utm_source=slack&fbclid=demo")!
 
         func writeSnapshot(name: String, dark: Bool) {
-            let content = PickerRootView(controller: pickerController, showFallbackBorder: true, onMeasuredHeightChange: { _ in })
+            let content = PickerRootView(
+                controller: pickerController,
+                showFallbackBorder: true,
+                useStaticPreviewHeader: true,
+                onMeasuredHeightChange: { _ in }
+            )
                 .background(
                     ZStack {
                         RoundedRectangle(cornerRadius: SpotlightGlassPanel.cornerRadius, style: .continuous)

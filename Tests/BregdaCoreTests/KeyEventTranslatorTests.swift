@@ -195,4 +195,168 @@ import Testing
             ) == nil
         )
     }
+
+    @Test func commandLFocusesURLEditorAndCommandVPastesWhenNotEditing() {
+        let command = NSEvent.ModifierFlags.command
+        #expect(
+            KeyEventTranslator.translate(
+                keyCode: UInt16(kVK_ANSI_L),
+                charactersIgnoringModifiers: "l",
+                characters: "l",
+                modifierFlags: command,
+                mode: browsersMode,
+                isEditingURL: false
+            ) == .focusURLEditor
+        )
+        #expect(
+            KeyEventTranslator.translate(
+                keyCode: UInt16(kVK_ANSI_V),
+                charactersIgnoringModifiers: "v",
+                characters: "v",
+                modifierFlags: command,
+                mode: browsersMode,
+                isEditingURL: false
+            ) == .pasteURLFromClipboard
+        )
+    }
+
+    @Test func editingURLPassesThroughNativeTextShortcutsAndKeys() {
+        let command = NSEvent.ModifierFlags.command
+        let keys: [(UInt16, String)] = [
+            (UInt16(kVK_ANSI_A), "a"),
+            (UInt16(kVK_ANSI_C), "c"),
+            (UInt16(kVK_ANSI_V), "v"),
+            (UInt16(kVK_ANSI_X), "x"),
+            (UInt16(kVK_ANSI_Z), "z"),
+        ]
+        for (keyCode, char) in keys {
+            #expect(
+                KeyEventTranslator.translate(
+                    keyCode: keyCode,
+                    charactersIgnoringModifiers: char,
+                    characters: char,
+                    modifierFlags: command,
+                    mode: browsersMode,
+                    isEditingURL: true
+                ) == nil
+            )
+        }
+
+        let plain: [UInt16] = [
+            UInt16(kVK_LeftArrow),
+            UInt16(kVK_RightArrow),
+            UInt16(kVK_UpArrow),
+            UInt16(kVK_Delete),
+            UInt16(kVK_ANSI_1),
+            UInt16(kVK_ANSI_A),
+        ]
+        for keyCode in plain {
+            #expect(
+                KeyEventTranslator.translate(
+                    keyCode: keyCode,
+                    charactersIgnoringModifiers: "x",
+                    characters: "x",
+                    modifierFlags: [],
+                    mode: browsersMode,
+                    isEditingURL: true
+                ) == nil
+            )
+        }
+    }
+
+    @Test func editingURLStillAllowsCommandDigitsShiftDigitsEscapeReturnDownTab() {
+        let command = NSEvent.ModifierFlags.command
+        let commandShift: NSEvent.ModifierFlags = [.command, .shift]
+
+        #expect(
+            KeyEventTranslator.translate(
+                keyCode: UInt16(kVK_ANSI_1),
+                charactersIgnoringModifiers: "1",
+                characters: "1",
+                modifierFlags: command,
+                mode: browsersMode,
+                isEditingURL: true
+            ) == .picker(.launchBrowser(slot: 1))
+        )
+        #expect(
+            KeyEventTranslator.translate(
+                keyCode: UInt16(kVK_ANSI_2),
+                charactersIgnoringModifiers: "2",
+                characters: "2",
+                modifierFlags: command,
+                mode: browsersMode,
+                isEditingURL: true
+            ) == .picker(.launchBrowser(slot: 2))
+        )
+        #expect(
+            KeyEventTranslator.translate(
+                keyCode: UInt16(kVK_ANSI_2),
+                charactersIgnoringModifiers: "2",
+                characters: "2",
+                modifierFlags: commandShift,
+                mode: browsersMode,
+                isEditingURL: true
+            ) == .picker(.openBrowserProfiles(slot: 2))
+        )
+        #expect(
+            KeyEventTranslator.translate(
+                keyCode: UInt16(kVK_Escape),
+                charactersIgnoringModifiers: nil,
+                characters: nil,
+                modifierFlags: [],
+                mode: browsersMode,
+                isEditingURL: true
+            ) == .picker(.cancelURLEdit)
+        )
+        #expect(
+            KeyEventTranslator.translate(
+                keyCode: UInt16(kVK_Return),
+                charactersIgnoringModifiers: nil,
+                characters: nil,
+                modifierFlags: [],
+                mode: browsersMode,
+                isEditingURL: true
+            ) == .picker(.commitURLEdit)
+        )
+        #expect(
+            KeyEventTranslator.translate(
+                keyCode: UInt16(kVK_DownArrow),
+                charactersIgnoringModifiers: nil,
+                characters: nil,
+                modifierFlags: [],
+                mode: browsersMode,
+                isEditingURL: true
+            ) == .picker(.commitURLEdit)
+        )
+        #expect(
+            KeyEventTranslator.translate(
+                keyCode: UInt16(kVK_Tab),
+                charactersIgnoringModifiers: nil,
+                characters: nil,
+                modifierFlags: [],
+                mode: browsersMode,
+                isEditingURL: true
+            ) == .picker(.commitURLEdit)
+        )
+        #expect(
+            KeyEventTranslator.translate(
+                keyCode: UInt16(kVK_ANSI_L),
+                charactersIgnoringModifiers: "l",
+                characters: "l",
+                modifierFlags: command,
+                mode: browsersMode,
+                isEditingURL: true
+            ) == .focusURLEditor
+        )
+        #expect(
+            KeyEventTranslator.translate(
+                keyCode: UInt16(kVK_ANSI_Comma),
+                charactersIgnoringModifiers: ",",
+                characters: ",",
+                modifierFlags: command,
+                mode: browsersMode,
+                isEditingURL: true
+            ) == .openPreferences
+        )
+    }
 }

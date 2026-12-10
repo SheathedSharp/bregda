@@ -322,4 +322,96 @@ import Testing
         #expect(profile?.directoryName == "Profile 14")
         #expect(profile?.displayName == "User 15")
     }
+
+    @Test func editingURLUpdatesEffectiveURLAndLaunchesTweakedURL() {
+        var state = initialState()
+        (state, _) = PickerReducer.reduce(state: state, input: .beginEditingURL)
+        let tweaked = "https://example.com/tweaked?utm_source=x&fbclid=abc"
+        (state, _) = PickerReducer.reduce(state: state, input: .updateURLDraft(tweaked))
+        #expect(state.url?.absoluteString == "https://example.com/tweaked?utm_source=x&fbclid=abc")
+        let (_, effect) = PickerReducer.reduce(state: state, input: .launchBrowser(slot: 1))
+        guard case let .launch(_, _, url) = effect else {
+            Issue.record("Expected launch")
+            return
+        }
+        #expect(url.absoluteString == "https://example.com/tweaked?utm_source=x&fbclid=abc")
+    }
+
+    @Test func invalidURLBlocksLaunchAndFocusesEditor() {
+        var state = initialState()
+        (state, _) = PickerReducer.reduce(state: state, input: .beginEditingURL)
+        (state, _) = PickerReducer.reduce(state: state, input: .updateURLDraft("not a url"))
+        let (newState, effect) = PickerReducer.reduce(state: state, input: .launchBrowser(slot: 1))
+        #expect(newState.isEditingURL == true)
+        #expect(newState.feedbackMessage == "Enter a valid URL first")
+        #expect(effect == .focusURLEditor(selectAll: false))
+    }
+
+    @Test func cancelURLEditRestoresLastValidURL() {
+        var state = initialState()
+        (state, _) = PickerReducer.reduce(state: state, input: .beginEditingURL)
+        (state, _) = PickerReducer.reduce(state: state, input: .updateURLDraft("https://draft-not-committed.test/path"))
+        (state, _) = PickerReducer.reduce(state: state, input: .updateURLDraft("bad"))
+        let (newState, effect) = PickerReducer.reduce(state: state, input: .cancelURLEdit)
+        #expect(effect == .endURLEditing)
+        #expect(newState.url == TestFixtures.sampleURL)
+        #expect(newState.rawURLText == TestFixtures.sampleURL.absoluteString)
+        #expect(newState.isEditingURL == false)
+    }
+
+    @Test func commitURLEditUpdatesLastValidURLForFutureCancel() {
+        var state = initialState()
+        (state, _) = PickerReducer.reduce(state: state, input: .beginEditingURL)
+        (state, _) = PickerReducer.reduce(state: state, input: .updateURLDraft("localhost:3000/api"))
+        let (committed, commitEffect) = PickerReducer.reduce(state: state, input: .commitURLEdit)
+        #expect(commitEffect == .endURLEditing)
+        #expect(committed.url?.absoluteString == "http://localhost:3000/api")
+        #expect(committed.rawURLText == "http://localhost:3000/api")
+        #expect(committed.isEditingURL == false)
+
+        var next = committed
+        (next, _) = PickerReducer.reduce(state: next, input: .beginEditingURL)
+        (next, _) = PickerReducer.reduce(state: next, input: .updateURLDraft("broken"))
+        let (reverted, cancelEffect) = PickerReducer.reduce(state: next, input: .cancelURLEdit)
+        #expect(cancelEffect == .endURLEditing)
+        #expect(reverted.url?.absoluteString == "http://localhost:3000/api")
+    }
+
+    @Test func cancelURLEditWhenOpenedEmptyDismisses() {
+        let state = PickerState(url: nil, browsers: [TestFixtures.safari()], isEditingURL: true)
+        let (_, effect) = PickerReducer.reduce(state: state, input: .cancelURLEdit)
+        #expect(effect == .dismiss)
+    }
+
+    @Test func pasteURLReplacesCurrentURL() {
+        var state = initialState()
+        let (newState, effect) = PickerReducer.reduce(
+            state: state,
+            input: .pasteURL("https://clipboard.example/from-board")
+        )
+        state = newState
+        #expect(effect == .endURLEditing)
+        #expect(state.url?.host == "clipboard.example")
+        #expect(state.rawURLText == "https://clipboard.example/from-board")
+        #expect(state.isEditingURL == false)
+        #expect(state.feedbackMessage == "Loaded URL from clipboard")
+    }
+
+    @Test func openBrowserProfilesWhileEditingValidURLExitsEditMode() {
+        var state = initialState()
+        (state, _) = PickerReducer.reduce(state: state, input: .beginEditingURL)
+        (state, _) = PickerReducer.reduce(
+            state: state,
+            input: .updateURLDraft("https://example.com/editing")
+        )
+        #expect(state.isEditingURL == true)
+        let (newState, _) = PickerReducer.reduce(state: state, input: .openBrowserProfiles(slot: 2))
+        #expect(newState.isEditingURL == false)
+        #expect(newState.rawURLText == "https://example.com/editing")
+        if case let .profiles(browserID, _, _) = newState.mode {
+            #expect(browserID == "com.google.Chrome")
+        } else {
+            Issue.record("Expected profiles mode")
+        }
+    }
 }

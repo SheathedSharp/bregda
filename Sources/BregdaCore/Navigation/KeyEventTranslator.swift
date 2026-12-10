@@ -5,6 +5,8 @@ import Foundation
 public enum PanelCommand: Equatable, Sendable {
     case picker(PickerInput)
     case openPreferences
+    case focusURLEditor
+    case pasteURLFromClipboard
 }
 
 public enum KeyEventTranslator {
@@ -36,13 +38,48 @@ public enum KeyEventTranslator {
         charactersIgnoringModifiers: String?,
         characters: String?,
         modifierFlags: NSEvent.ModifierFlags,
-        mode: PickerMode
+        mode: PickerMode,
+        isEditingURL: Bool = false
     ) -> PanelCommand? {
         let flags = modifierFlags.intersection([.command, .option, .control, .shift])
         let hasCommand = flags.contains(.command)
         let hasShift = flags.contains(.shift)
         let hasControl = flags.contains(.control)
         let hasOption = flags.contains(.option)
+
+        if isEditingURL {
+            if hasCommand && !hasControl && !hasOption {
+                if let digit = digitKeyCodes[keyCode] {
+                    return hasShift
+                        ? .picker(.openBrowserProfiles(slot: digit))
+                        : .picker(.launchBrowser(slot: digit))
+                }
+                guard !hasShift else { return nil }
+                switch Int(keyCode) {
+                case kVK_ANSI_L:
+                    return .focusURLEditor
+                case kVK_ANSI_Comma:
+                    return .openPreferences
+                default:
+                    return nil
+                }
+            }
+
+            if !hasCommand && !hasControl && !hasOption && !hasShift {
+                switch Int(keyCode) {
+                case kVK_Escape:
+                    return .picker(.cancelURLEdit)
+                case kVK_Return, kVK_ANSI_KeypadEnter:
+                    return .picker(.commitURLEdit)
+                case kVK_DownArrow, kVK_Tab:
+                    return .picker(.commitURLEdit)
+                default:
+                    return nil
+                }
+            }
+
+            return nil
+        }
 
         if hasCommand && !hasControl && !hasOption {
             if let digit = digitKeyCodes[keyCode] {
@@ -61,6 +98,10 @@ public enum KeyEventTranslator {
                 return nil
             case kVK_ANSI_T:
                 return .picker(.toggleCleanURL)
+            case kVK_ANSI_L:
+                return .focusURLEditor
+            case kVK_ANSI_V:
+                return .pasteURLFromClipboard
             case kVK_ANSI_Comma:
                 return .openPreferences
             default:
