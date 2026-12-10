@@ -6,6 +6,7 @@ import SwiftUI
 @MainActor
 public final class AppDelegate: NSObject, NSApplicationDelegate {
     private let preferences = PreferencesStore()
+    private let hotKeyManager = GlobalHotKeyManager()
     private lazy var profileRepository = ProfileRepository(preferences: preferences)
     private lazy var pickerController = PickerController(
         preferences: preferences,
@@ -14,6 +15,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var panel: SpotlightGlassPanel?
     private var preferencesWindow: NSWindow?
+    private var preferencesViewModel: PreferencesViewModel?
     private var statusItem: NSStatusItem?
 
     private var hasFinishedLaunching = false
@@ -22,15 +24,34 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     public func applicationDidFinishLaunching(_ notification: Notification) {
         hasFinishedLaunching = true
         NSApp.setActivationPolicy(.accessory)
+        installMainMenu()
 
         setupPickerController()
         setupStatusItem()
+
+        let isTransientCLI = CommandLine.arguments.contains("--render-preview")
+            || CommandLine.arguments.contains("--capture-window")
+        if !isTransientCLI {
+            hotKeyManager.onTrigger = { [weak self] in
+                self?.togglePickerFromGlobalHotKey()
+            }
+            hotKeyManager.onStateChange = { [weak self] _ in
+                self?.syncOpenPickerMenuItemShortcut()
+            }
+            hotKeyManager.apply(preferences.effectiveOpenPickerShortcut)
+            syncOpenPickerMenuItemShortcut()
+        }
+
         applyLaunchArgumentsIfNeeded()
 
         if let first = pendingURLs.last {
             pendingURLs.removeAll()
             presentPicker(for: first)
         }
+    }
+
+    public func applicationWillTerminate(_ notification: Notification) {
+        hotKeyManager.unregister()
     }
 
     public func application(_ application: NSApplication, open urls: [URL]) {
@@ -44,12 +65,41 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !flag {
-            openPickerFromClipboardOrSample()
+            openPickerFromClipboard()
         }
         return true
     }
 
     // MARK: - Setup
+
+    private func installMainMenu() {
+        let mainMenu = NSMenu()
+
+        let appMenuItem = NSMenuItem()
+        mainMenu.addItem(appMenuItem)
+        let appMenu = NSMenu()
+        appMenuItem.submenu = appMenu
+        appMenu.addItem(withTitle: "Quit Bregda", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+
+        let editMenuItem = NSMenuItem()
+        editMenuItem.title = "Edit"
+        mainMenu.addItem(editMenuItem)
+        let editMenu = NSMenu(title: "Edit")
+        editMenuItem.submenu = editMenu
+
+        editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        let redoItem = editMenu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        redoItem.keyEquivalentModifierMask = [.command, .shift]
+
+        editMenu.addItem(NSMenuItem.separator())
+
+        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+
+        NSApp.mainMenu = mainMenu
+    }
 
     private func setupPickerController() {
         pickerController.onDismiss = { [weak self] shouldHide in
@@ -144,12 +194,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(.separator())
 
         let openClipboardItem = NSMenuItem(
-            title: "Open Picker (Clipboard / Test URL)…",
-            action: #selector(openPickerFromClipboardOrSample),
-            keyEquivalent: "p"
+            title: "Open Picker…",
+            action: #selector(openPickerFromClipboard),
+            keyEquivalent: ""
         )
-        openClipboardItem.keyEquivalentModifierMask = [.command, .shift]
         openClipboardItem.target = self
+        openClipboardItem.tag = 102
         menu.addItem(openClipboardItem)
 
         let prefsItem = NSMenuItem(
@@ -174,7 +224,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Picker Presentation
 
-    public func presentPicker(for url: URL) {
+    public func presentPicker(for url: URL?) {
         if panel == nil {
             panel = SpotlightGlassPanel(controller: pickerController)
         }
@@ -182,20 +232,45 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         panel?.presentAnimated()
     }
 
-    @objc private func openPickerFromClipboardOrSample() {
-        let pasteboardURL: URL? = NSPasteboard.general
-            .string(forType: .string)
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .flatMap { str -> URL? in
-                guard let url = URL(string: str),
-                      let scheme = url.scheme?.lowercased(),
-                      scheme == "http" || scheme == "https"
-                else { return nil }
-                return url
-            }
+    @objc private func togglePickerFromGlobalHotKey() {
+        if let panel, panel.isVisible, panel.isKeyWindow {
+            panel.dismiss(hideApp: true)
+            return
+        }
+        openPickerFromClipboard()
+    }
 
-        let target = pasteboardURL ?? URL(string: "https://github.com/apple/swift-evolution?utm_source=bregda&utm_medium=demo")!
-        presentPicker(for: target)
+    private func syncOpenPickerMenuItemShortcut() {
+        guard let item = statusItem?.menu?.item(withTag: 102) else { return }
+        if let shortcut = preferences.effectiveOpenPickerShortcut,
+           case .active = hotKeyManager.state
+        {
+            item.keyEquivalent = shortcut.menuKeyEquivalent
+            item.keyEquivalentModifierMask = shortcut.menuKeyEquivalent.isEmpty
+                ? []
+                : shortcut.modifiers.nsModifierFlags
+        } else {
+            item.keyEquivalent = ""
+            item.keyEquivalentModifierMask = []
+        }
+    }
+
+    @objc private func openPickerFromClipboard() {
+        presentPicker(for: readClipboardURL())
+    }
+
+    private func readClipboardURL() -> URL? {
+        if let text = NSPasteboard.general.string(forType: .string),
+           let parsed = URLInputParser.parse(text)
+        {
+            return parsed
+        }
+        if let text = NSPasteboard.general.string(forType: .URL),
+           let parsed = URLInputParser.parse(text)
+        {
+            return parsed
+        }
+        return nil
     }
 
     // MARK: - Preferences
@@ -206,6 +281,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     public func openPreferences() {
         if let existing = preferencesWindow {
+            preferencesViewModel?.refresh()
             NSApp.activate(ignoringOtherApps: true)
             existing.makeKeyAndOrderFront(nil)
             return
@@ -213,15 +289,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let viewModel = PreferencesViewModel(
             preferences: preferences,
-            profileRepository: profileRepository
+            profileRepository: profileRepository,
+            hotKeyManager: hotKeyManager
         )
         let hosting = NSHostingController(rootView: PreferencesView(viewModel: viewModel))
         let window = NSWindow(contentViewController: hosting)
         window.title = "Bregda Preferences"
         window.styleMask = [.titled, .closable, .miniaturizable]
         window.isReleasedWhenClosed = false
+        window.delegate = self
         window.center()
 
+        preferencesViewModel = viewModel
         preferencesWindow = window
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
@@ -325,7 +404,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                let chromeIdx = pickerController.state.browsers.firstIndex(where: \.supportsProfiles)
             {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
-                    self?.pickerController.send(.digit(chromeIdx + 1, command: true))
+                    self?.pickerController.send(.openBrowserProfiles(slot: chromeIdx + 1))
                 }
             }
             if let captureIdx = args.firstIndex(of: "--capture-window"),
@@ -353,7 +432,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let sampleURL = URL(string: "https://github.com/apple/swift-evolution/pull/2491?utm_source=slack&fbclid=demo")!
 
         func writeSnapshot(name: String, dark: Bool) {
-            let content = PickerRootView(controller: pickerController, showFallbackBorder: true, onMeasuredHeightChange: { _ in })
+            let content = PickerRootView(
+                controller: pickerController,
+                showFallbackBorder: true,
+                useStaticPreviewHeader: true,
+                onMeasuredHeightChange: { _ in }
+            )
                 .background(
                     ZStack {
                         RoundedRectangle(cornerRadius: SpotlightGlassPanel.cornerRadius, style: .continuous)
@@ -416,7 +500,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // 2. Chrome Profiles drawer (⌘2 -> ↓)
         if let chromeIdx = pickerController.state.browsers.firstIndex(where: \.supportsProfiles) {
-            pickerController.send(.digit(chromeIdx + 1, command: true))
+            pickerController.send(.openBrowserProfiles(slot: chromeIdx + 1))
             pickerController.send(.moveDown)
             writeSnapshot(name: "picker-profiles-dark.png", dark: true)
 
@@ -437,6 +521,21 @@ extension AppDelegate: NSMenuDelegate {
         }
         if let setDefaultItem = menu.item(withTag: 101) {
             setDefaultItem.isHidden = isCurrentlyDefaultBrowser()
+        }
+        syncOpenPickerMenuItemShortcut()
+    }
+}
+
+extension AppDelegate: NSWindowDelegate {
+    public func windowWillClose(_ notification: Notification) {
+        if (notification.object as? NSWindow) === preferencesWindow {
+            preferencesViewModel?.cancelShortcutRecording()
+        }
+    }
+
+    public func windowDidResignKey(_ notification: Notification) {
+        if (notification.object as? NSWindow) === preferencesWindow {
+            preferencesViewModel?.cancelShortcutRecording()
         }
     }
 }

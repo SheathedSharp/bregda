@@ -13,27 +13,42 @@ public final class PreferencesViewModel: ObservableObject {
     @Published public var stripTrackingByDefault: Bool = false
     @Published public var showExtraHandlers: Bool = false
     @Published public var statusNotice: String?
+    @Published public var openPickerShortcut: GlobalShortcut?
+    @Published public var hotKeyState: HotKeyRegistrationState = .disabled
 
     public let preferences: PreferencesStore
     public let profileRepository: ProfileRepository
+    private let hotKeyManager: GlobalHotKeyManager?
     private let ownBundleID: String?
+    public let shortcutRecorderSession = ShortcutRecorderSession()
 
     public init(
         preferences: PreferencesStore,
         profileRepository: ProfileRepository,
+        hotKeyManager: GlobalHotKeyManager? = nil,
         ownBundleID: String? = Bundle.main.bundleIdentifier
     ) {
         self.preferences = preferences
         self.profileRepository = profileRepository
+        self.hotKeyManager = hotKeyManager
         self.ownBundleID = ownBundleID
         self.discovery = BrowserDiscovery.discoverInstalled(preferences: preferences, ownBundleID: ownBundleID)
         self.stripTrackingByDefault = preferences.stripTrackingParamsByDefault
+        shortcutRecorderSession.notifyChange = { [weak self] in
+            self?.objectWillChange.send()
+        }
         refresh()
     }
 
     public func refresh() {
         discovery = BrowserDiscovery.discoverInstalled(preferences: preferences, ownBundleID: ownBundleID)
         stripTrackingByDefault = preferences.stripTrackingParamsByDefault
+        openPickerShortcut = preferences.effectiveOpenPickerShortcut
+        if let hotKeyManager {
+            hotKeyState = hotKeyManager.state
+        } else {
+            hotKeyState = openPickerShortcut.map { .active($0) } ?? .disabled
+        }
         refreshDefaultBrowserStatus()
         refreshLaunchAtLogin()
 
@@ -156,6 +171,38 @@ public final class PreferencesViewModel: ObservableObject {
         stripTrackingByDefault = enabled
     }
 
+    public func setOpenPickerShortcut(_ shortcut: GlobalShortcut?) {
+        if let shortcut {
+            preferences.openPickerShortcutPreference = .shortcut(shortcut)
+        } else {
+            preferences.openPickerShortcutPreference = .disabled
+        }
+        openPickerShortcut = shortcut
+        hotKeyManager?.apply(shortcut)
+        hotKeyState = hotKeyManager?.state ?? (shortcut.map { .active($0) } ?? .disabled)
+    }
+
+    public func resetOpenPickerShortcut() {
+        preferences.openPickerShortcutPreference = nil
+        let def = GlobalShortcut.defaultOpenPicker
+        openPickerShortcut = def
+        hotKeyManager?.apply(def)
+        hotKeyState = hotKeyManager?.state ?? .active(def)
+    }
+
+    public func setShortcutRecording(_ recording: Bool) {
+        hotKeyManager?.setSuspended(recording)
+        if !recording {
+            hotKeyState = hotKeyManager?.state ?? hotKeyState
+        }
+    }
+
+    public func cancelShortcutRecording() {
+        shortcutRecorderSession.stopRecording { [weak self] recording in
+            self?.setShortcutRecording(recording)
+        }
+    }
+
     public func setLaunchAtLogin(_ enabled: Bool) {
         do {
             if enabled {
@@ -186,6 +233,7 @@ public struct PreferencesView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 defaultBrowserCard
+                globalShortcutSection
                 browserOrderSection
                 chromiumProfilesSection
                 behaviorSection
@@ -203,7 +251,7 @@ public struct PreferencesView: View {
             }
             .padding(20)
         }
-        .frame(width: 470, height: 480)
+        .frame(width: 470, height: 540)
         .onAppear {
             viewModel.refresh()
         }
@@ -244,17 +292,40 @@ public struct PreferencesView: View {
         )
     }
 
+    private var globalShortcutSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionHeader(
+                "Open Picker Shortcut",
+                subtitle: "Summon Bregda from any app to open or tweak a copied URL"
+            )
+            ShortcutRecorderView(
+                shortcut: viewModel.openPickerShortcut,
+                registrationState: viewModel.hotKeyState,
+                session: viewModel.shortcutRecorderSession,
+                onChange: { viewModel.setOpenPickerShortcut($0) },
+                onResetDefault: { viewModel.resetOpenPickerShortcut() },
+                onRecordingChange: { viewModel.setShortcutRecording($0) }
+            )
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.04)))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.75))
+        }
+    }
+
     private var browserOrderSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            sectionHeader("Browser Shortcuts", subtitle: "Order determines keys 1–9 and ⌘1–⌘9")
+            sectionHeader("Browser Shortcuts", subtitle: "Order determines keys ⌘1–⌘9 (open) and ⌘⇧1–⌘⇧9 (profiles)")
 
             VStack(spacing: 0) {
                 ForEach(Array(viewModel.discovery.activeBrowsers.enumerated()), id: \.element.id) { index, browser in
+                    let slotLabel = "⌘\(index + 1)"
                     HStack(spacing: 10) {
-                        Text("\(index + 1)")
+                        Text(slotLabel)
                             .font(.system(size: 11, weight: .semibold, design: .monospaced))
                             .foregroundStyle(.secondary)
-                            .frame(width: 20, height: 20)
+                            .frame(minWidth: 26, minHeight: 20, maxHeight: 20)
+                            .padding(.horizontal, 4)
                             .background(RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.07)))
 
                         Image(nsImage: NSWorkspace.shared.icon(forFile: browser.appURL.path))
@@ -327,7 +398,7 @@ public struct PreferencesView: View {
     private var chromiumProfilesSection: some View {
         let profileBrowsers = viewModel.discovery.activeBrowsers.filter(\.supportsProfiles)
         return VStack(alignment: .leading, spacing: 8) {
-            sectionHeader("Chrome & Chromium Profiles", subtitle: "Choose the default profile used when pressing a plain digit")
+            sectionHeader("Chrome & Chromium Profiles", subtitle: "Choose the default profile used when pressing ⌘1–⌘9")
 
             if profileBrowsers.isEmpty {
                 Text("No Chromium browsers installed.")

@@ -11,6 +11,9 @@ public final class PickerController {
     public private(set) var cachedProfileStates: [String: ProfileLoadState] = [:]
     public private(set) var isPermissionPanelOpen: Bool = false
     public private(set) var copiedFlash: Bool = false
+    public private(set) var urlFocusRequestID: Int = 0
+    public private(set) var urlSelectAllOnFocus: Bool = false
+    public private(set) var urlResignFocusRequestID: Int = 0
 
     public let preferences: PreferencesStore
     public let profileRepository: ProfileRepository
@@ -21,6 +24,7 @@ public final class PickerController {
 
     private var demoProfileOverrides: [String: ProfileLoadState] = [:]
     private var dismissAfterCopyTask: Task<Void, Never>?
+    private var hoverGate = PointerHoverGate()
 
     public init(
         preferences: PreferencesStore = PreferencesStore(),
@@ -30,15 +34,14 @@ public final class PickerController {
         self.preferences = preferences
         self.profileRepository = profileRepository ?? ProfileRepository(preferences: preferences)
         self.launcher = launcher
-        let placeholderURL = URL(string: "https://apple.com")!
-        self.state = PickerState(url: placeholderURL, browsers: [])
+        self.state = PickerState(url: nil, browsers: [])
     }
 
     public func configureDemoProfiles(_ overrides: [String: ProfileLoadState]) {
         self.demoProfileOverrides = overrides
     }
 
-    public func present(url: URL, ownBundleID: String? = Bundle.main.bundleIdentifier) {
+    public func present(url: URL?, ownBundleID: String? = Bundle.main.bundleIdentifier) {
         dismissAfterCopyTask?.cancel()
         copiedFlash = false
 
@@ -58,16 +61,72 @@ public final class PickerController {
             selectedProfileIndex: 0,
             mode: .browsers,
             useCleanedURL: preferences.stripTrackingParamsByDefault,
+            isEditingURL: url == nil,
             feedbackMessage: nil
         )
 
+        if url == nil {
+            urlSelectAllOnFocus = false
+            urlFocusRequestID &+= 1
+        } else {
+            urlResignFocusRequestID &+= 1
+        }
+
         preloadProfiles(for: browsers)
+        hoverGate.lock(at: Self.currentPointerPoint())
+    }
+
+    public func focusURLEditor(selectAll: Bool) {
+        send(.beginEditingURL)
+        urlSelectAllOnFocus = selectAll
+        urlFocusRequestID &+= 1
+    }
+
+    public func pasteURLFromClipboard() {
+        let raw = NSPasteboard.general.string(forType: .string)
+            ?? NSPasteboard.general.string(forType: .URL)
+            ?? ""
+        send(.pasteURL(raw))
     }
 
     public func send(_ input: PickerInput) {
+        if Self.shouldLockHover(for: input) {
+            hoverGate.lock(at: Self.currentPointerPoint())
+        }
+        let wasEditing = state.isEditingURL
         let (nextState, effect) = PickerReducer.reduce(state: state, input: input)
         state = nextState
+        if wasEditing && !state.isEditingURL && effect != .endURLEditing {
+            urlResignFocusRequestID &+= 1
+        }
         handle(effect)
+    }
+
+    public func handleHoverBrowser(_ index: Int, pointerLocation: NSPoint = NSEvent.mouseLocation) {
+        let point = PointerPoint(x: pointerLocation.x, y: pointerLocation.y)
+        guard hoverGate.shouldAcceptHover(at: point) else { return }
+        send(.hoverBrowser(index))
+    }
+
+    public func handleHoverProfile(_ index: Int, pointerLocation: NSPoint = NSEvent.mouseLocation) {
+        let point = PointerPoint(x: pointerLocation.x, y: pointerLocation.y)
+        guard hoverGate.shouldAcceptHover(at: point) else { return }
+        send(.hoverProfile(index))
+    }
+
+    private static func currentPointerPoint() -> PointerPoint {
+        let p = NSEvent.mouseLocation
+        return PointerPoint(x: p.x, y: p.y)
+    }
+
+    private static func shouldLockHover(for input: PickerInput) -> Bool {
+        switch input {
+        case .moveUp, .moveDown, .drillIn, .back, .escape, .openBrowserProfiles, .selectProfileSlot,
+             .typeCharacter, .backspace, .profilesLoaded:
+            return true
+        default:
+            return false
+        }
     }
 
     public func icon(for browser: BrowserApp) -> NSImage {
@@ -209,6 +268,13 @@ public final class PickerController {
 
         case .dismiss:
             onDismiss?(true)
+
+        case let .focusURLEditor(selectAll):
+            urlSelectAllOnFocus = selectAll
+            urlFocusRequestID &+= 1
+
+        case .endURLEditing:
+            urlResignFocusRequestID &+= 1
         }
     }
 }

@@ -59,6 +59,14 @@ public final class SpotlightGlassPanel: NSPanel {
         makeKeyAndOrderFront(nil)
         orderFrontRegardless()
 
+        if controller.state.isEditingURL {
+            DispatchQueue.main.async { [weak self] in
+                self?.controller.focusURLEditor(selectAll: false)
+            }
+        } else {
+            makeFirstResponder(nil)
+        }
+
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.11
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -239,12 +247,15 @@ public final class SpotlightGlassPanel: NSPanel {
 
     private func handleKeyEvent(_ event: NSEvent) -> Bool {
         guard !controller.isPermissionPanelOpen else { return false }
+        let firstResponder = firstResponder
+        let isEditingURL = controller.state.isEditingURL || (firstResponder is NSTextView)
         guard let command = KeyEventTranslator.translate(
             keyCode: event.keyCode,
             charactersIgnoringModifiers: event.charactersIgnoringModifiers,
             characters: event.characters,
             modifierFlags: event.modifierFlags,
-            mode: controller.state.mode
+            mode: controller.state.mode,
+            isEditingURL: isEditingURL
         ) else {
             return false
         }
@@ -255,6 +266,10 @@ public final class SpotlightGlassPanel: NSPanel {
         case .openPreferences:
             dismiss(hideApp: false)
             controller.openPreferences()
+        case .focusURLEditor:
+            controller.focusURLEditor(selectAll: true)
+        case .pasteURLFromClipboard:
+            controller.pasteURLFromClipboard()
         }
         return true
     }

@@ -26,11 +26,11 @@
 
 在 macOS 上同时使用 Safari 和多个 Google Chrome Profile（个人、工作、测试）时，在终端、Slack、邮件或编辑器里点一条链接，往往会随机撞进上次聚焦的那个窗口。
 
-**Bregda** 注册为系统默认浏览器，平时静默藏在菜单栏，不占 Dock 图标。只有点击链接那一瞬，屏幕上方弹出一个像聚焦搜索（Spotlight）一样的液态玻璃小窗：按 `1` 直接进 Safari，按 `2` 用 Chrome 默认 Profile 打开，按 `⌘2` 原地展开 Chrome Profiles 列表，选中后按 `Enter` 进入。没有繁重的规则引擎，不需要装浏览器扩展。
+**Bregda** 注册为系统默认浏览器，平时静默藏在菜单栏，不占 Dock 图标。只有点击链接那一瞬，屏幕上方弹出一个像聚焦搜索（Spotlight）一样的液态玻璃小窗，顶部是可原生选择、编辑的 URL 栏（可点选任意片段，`⌘L` 编辑）。按 `⌘1` 打开 Safari，`⌘2` 用 Chrome 默认 Profile 打开，`⌘⇧2` 原地展开 Chrome Profiles 列表，选中后按 `Enter` 进入。也可随时用菜单栏或全局快捷键打开选择器（默认 `⌃⌥B`，可在偏好设置中自定义）；未在编辑 URL 时 `⌘V` 可从剪贴板粘贴链接。没有繁重的规则引擎，不需要装浏览器扩展。
 
 ## 界面预览
 
-| 浏览器选择态（`1` Safari / `2` Chrome / `⌘2` 切换 Profile） | Chrome Profiles 聚焦态（`⌘2` 展开，`↑`/`↓` 或键入筛选，`Enter` 进入） |
+| 浏览器选择态（`⌘1` Safari / `⌘2` Chrome / `⌘⇧2` 切换 Profile） | Chrome Profiles 聚焦态（`⌘⇧2` 展开，`↑`/`↓` 或键入筛选，`Enter` 进入） |
 |---|---|
 | ![Bregda 暗色浏览态](assets/picker-browsers-dark.png) | ![Bregda Chrome Profiles 态](assets/picker-profiles-dark.png) |
 
@@ -40,9 +40,10 @@
 
 ## 设计取舍
 
-- **单键直达浏览器。** 按 `1` 到 `9` 立即打开对应浏览器；对 Chromium 系浏览器，纯数字默认走你钉选的默认 Profile 或当前活跃窗口。
-- **`⌘ + 数字` 两段式切 Profile。** 不把十几个 Profile 摊平成一长串杂乱列表；按 `⌘2` 再进入 Chrome Profiles 抽屉，支持直接敲字母按名称、邮箱或目录名（如 `Profile 1`）实时筛选，按 `Enter` 打开。
-- **中文输入法下快捷键不失效。** `KeyEventTranslator` 按物理 ANSI 与小键盘 `keyCode` 映射数字键和 `⌘` 组合键，哪怕当前处于中文拼音输入法，按 `1`、`2`、`⌘2`、`⌘C`、`⌘D` 同样直接响应。
+- **`⌘ + 数字` 直达浏览器。** 按 `⌘1` 到 `⌘9` 立即打开对应浏览器；对 Chromium 系浏览器，默认走你钉选的 Profile 或当前活跃窗口。
+- **`⌘⇧ + 数字` 两段式切 Profile。** 不把十几个 Profile 摊平成一长串杂乱列表；按 `⌘⇧2` 进入 Chrome Profiles 抽屉，支持直接敲字母按名称、邮箱或目录名（如 `Profile 1`）实时筛选，按 `Enter` 打开。
+- **行内编辑 URL。** 顶部为原生 AppKit 文本框，可点选、拖拽选中任意片段而不拖动浮窗；`⌘L` 聚焦并全选；未编辑时 `⌘V` 从剪贴板粘贴有效 URL。
+- **中文输入法下快捷键不失效。** `KeyEventTranslator` 按物理 ANSI 与小键盘 `keyCode` 映射 `⌘` 数字组合，哪怕当前处于中文拼音输入法，`⌘1`、`⌘2`、`⌘⇧2`、`⌘C`、`⌘D` 同样直接响应。
 - **原生液态玻璃。** 在 macOS 26 及以上系统动态挂载原生 `NSGlassEffectView`，在 macOS 15 自动回退到 `NSVisualEffectView`，且可在 macOS 15、26、27 任意版本 SDK 下零报错编译。
 - **干净的浏览器发现。** `BrowserDiscovery` 自动排除 Bregda 自身、其他路由工具（如 Velja、Finicky）、Playwright 缓存里的 `Google Chrome for Testing.app` 以及顺手声明了 `https` 的非浏览器应用（如需显示可在偏好设置中手动开启）。
 
@@ -85,16 +86,20 @@ open /Applications/Bregda.app
 ### 首次配置
 
 1. 点击菜单栏右上角的 Bregda 标志，选择 **Set Bregda as Default Browser**（或在 **系统设置 > 桌面与程序坞 > 默认网页浏览器** 中选择 **Bregda**）。
-2. 点开任意链接后按 `⌘2`（或打开偏好设置），点击一次 **Grant Access** 确认目录授权，即可读取本机 Chrome 的 `Local State`。
+2. 点开任意链接后按 `⌘⇧2`（或打开偏好设置），点击一次 **Grant Access** 确认目录授权，即可读取本机 Chrome 的 `Local State`。
 
 ## 快捷键一览
+
+全局 **打开选择器**（可在任意应用内呼出 Bregda 读取剪贴板 URL 或直接编辑链接）：默认 `⌃⌥B`，可在 **偏好设置 → Open Picker Shortcut** 中自定义录制。
 
 ### 浏览器列表
 
 | 按键 | 行为 |
 |---|---|
-| `1` - `9` | 立即在对应浏览器中打开链接（Chromium 浏览器使用默认 Profile） |
-| `⌘1` - `⌘9` | 聚焦进入对应浏览器的 Profile 列表 |
+| `⌘1` - `⌘9` | 在对应浏览器中打开链接（Chromium 使用默认 Profile） |
+| `⌘⇧1` - `⌘⇧9` | 进入对应浏览器的 Profile 列表 |
+| `⌘L` | 编辑 URL（聚焦顶栏并全选） |
+| `⌘V` | 从剪贴板粘贴 URL |
 | `↑` / `↓`、`j` / `k`、`Ctrl+P` / `Ctrl+N` | 上下移动选中项 |
 | `→` 或 `Tab` | 进入当前选中浏览器的 Profile 列表 |
 | `Enter` | 用当前选中的浏览器打开 |
@@ -102,6 +107,16 @@ open /Applications/Bregda.app
 | `⌘T` | 切换清理追踪参数（`utm_*`、`fbclid`、`gclid`、`spm`、`vd_source`、`si`、`igshid`） |
 | `⌘,` | 打开偏好设置 |
 | `Esc` | 关闭浮窗并将焦点交回原应用 |
+
+### URL 编辑态（顶栏输入框聚焦）
+
+| 按键 | 行为 |
+|---|---|
+| `⌘1` - `⌘9` | 打开浏览器（会先提交有效 URL） |
+| `⌘⇧1` - `⌘⇧9` | 打开对应浏览器的 Profile 列表 |
+| `↵`、`↓` 或 `Tab` | 完成编辑（提交） |
+| `Esc` | 取消编辑（恢复上次有效 URL；若为空打开则关闭浮窗） |
+| `⌘A` / `⌘C` / `⌘V` / `⌘X` / `⌘Z` | AppKit 原生文本编辑 |
 
 ### Profile 列表
 
@@ -111,8 +126,8 @@ open /Applications/Bregda.app
 | `1` - `9` | 筛选框为空时直接选中第 1 到第 9 个 Profile |
 | 任意字符 | 按展示名、账号邮箱或目录名实时筛选 |
 | `Enter` | 使用当前选中的 Profile 打开链接 |
-| `⌘D` | 将当前 Profile 设为该浏览器的默认 Profile（供纯数字键直接打开） |
-| `⌘2`（同浏览器） | 循环切换下一个 Profile |
+| `⌘D` | 将当前 Profile 设为该浏览器的默认 Profile（供 `⌘1`–`⌘9` 直接打开） |
+| `⌘⇧2`（同浏览器） | 循环切换下一个 Profile |
 | `Esc`、`←` 或空筛选时 `Backspace` | 返回浏览器列表 |
 
 ## 两个关键的 macOS 底层处理
