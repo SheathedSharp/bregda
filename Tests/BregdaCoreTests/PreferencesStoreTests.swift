@@ -1,3 +1,4 @@
+import Carbon.HIToolbox
 import Foundation
 import Testing
 @testable import BregdaCore
@@ -21,5 +22,23 @@ import Testing
         #expect(reload.stripTrackingParamsByDefault == true)
         #expect(reload.defaultProfileDirectory(for: "com.google.Chrome") == "Profile 1")
         #expect(reload.folderBookmark(for: "com.google.Chrome") == Data([0x01, 0x02]))
+    }
+
+    @Test func openPickerShortcutDefaultsAndPersistence() {
+        let suite = UserDefaults(suiteName: UUID().uuidString)!
+        let store = PreferencesStore(userDefaults: suite)
+
+        #expect(store.openPickerShortcutPreference == nil)
+        #expect(store.effectiveOpenPickerShortcut == .defaultOpenPicker)
+
+        let custom = GlobalShortcut(keyCode: UInt32(kVK_ANSI_P), modifiers: [.command])
+        store.openPickerShortcutPreference = .shortcut(custom)
+        #expect(store.effectiveOpenPickerShortcut == custom)
+
+        store.openPickerShortcutPreference = .disabled
+        #expect(store.effectiveOpenPickerShortcut == nil)
+
+        store.openPickerShortcutPreference = nil
+        #expect(store.effectiveOpenPickerShortcut == .defaultOpenPicker)
     }
 }

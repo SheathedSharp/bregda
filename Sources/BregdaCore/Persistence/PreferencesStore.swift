@@ -11,6 +11,7 @@ public final class PreferencesStore: @unchecked Sendable {
         static let defaultProfilePrefix = "defaultProfile."
         static let folderBookmarkPrefix = "folderBookmark."
         static let stripTrackingParamsByDefault = "stripTrackingParamsByDefault"
+        static let openPickerShortcutPreference = "openPickerShortcutPreference"
     }
 
     public init(userDefaults: UserDefaults = .standard) {
@@ -43,6 +44,39 @@ public final class PreferencesStore: @unchecked Sendable {
     public var stripTrackingParamsByDefault: Bool {
         get { synchronized { userDefaults.bool(forKey: Keys.stripTrackingParamsByDefault) } }
         set { synchronized { userDefaults.set(newValue, forKey: Keys.stripTrackingParamsByDefault) } }
+    }
+
+    public var openPickerShortcutPreference: GlobalShortcutPreference? {
+        get {
+            synchronized {
+                guard let data = userDefaults.data(forKey: Keys.openPickerShortcutPreference) else {
+                    return nil
+                }
+                return try? JSONDecoder().decode(GlobalShortcutPreference.self, from: data)
+            }
+        }
+        set {
+            synchronized {
+                let key = Keys.openPickerShortcutPreference
+                guard let newValue else {
+                    userDefaults.removeObject(forKey: key)
+                    return
+                }
+                guard let data = try? JSONEncoder().encode(newValue) else { return }
+                userDefaults.set(data, forKey: key)
+            }
+        }
+    }
+
+    public var effectiveOpenPickerShortcut: GlobalShortcut? {
+        switch openPickerShortcutPreference {
+        case nil:
+            return .defaultOpenPicker
+        case .disabled:
+            return nil
+        case .shortcut(let shortcut):
+            return shortcut
+        }
     }
 
     public func defaultProfileDirectory(for bundleID: String) -> String? {
