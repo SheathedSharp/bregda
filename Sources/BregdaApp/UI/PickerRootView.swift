@@ -183,34 +183,54 @@ public struct PickerRootView: View {
     // MARK: - Browsers List
 
     private var browsersList: some View {
-        VStack(spacing: 3) {
-            if controller.state.browsers.isEmpty {
+        let browsers = controller.state.browsers
+        let count = browsers.count
+        return Group {
+            if count == 0 {
                 emptyBrowsersState
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 8)
             } else {
-                ForEach(Array(controller.state.browsers.enumerated()), id: \.element.id) { index, browser in
-                    BrowserRowView(
-                        browser: browser,
-                        icon: controller.icon(for: browser),
-                        slotNumber: index < 9 ? index + 1 : nil,
-                        isSelected: controller.state.selectedBrowserIndex == index,
-                        profileSummary: controller.profileSummary(for: browser),
-                        onSelect: {
-                            controller.send(.clickBrowser(index))
-                        },
-                        onOpenProfiles: {
-                            controller.send(.openBrowserProfiles(slot: index + 1))
-                        },
-                        onHover: { hovering in
-                            if hovering {
-                                controller.send(.hoverBrowser(index))
+                let contentHeight = CGFloat(count) * 50 + CGFloat(max(0, count - 1)) * 3 + 16
+                let isScrollable = contentHeight > 370
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical, showsIndicators: isScrollable) {
+                        VStack(spacing: 3) {
+                            ForEach(Array(browsers.enumerated()), id: \.element.id) { index, browser in
+                                BrowserRowView(
+                                    browser: browser,
+                                    icon: controller.icon(for: browser),
+                                    slotNumber: index < 9 ? index + 1 : nil,
+                                    isSelected: controller.state.selectedBrowserIndex == index,
+                                    profileSummary: controller.profileSummary(for: browser),
+                                    onSelect: {
+                                        controller.send(.clickBrowser(index))
+                                    },
+                                    onOpenProfiles: {
+                                        controller.send(.openBrowserProfiles(slot: index + 1))
+                                    },
+                                    onHover: { hovering in
+                                        if hovering {
+                                            controller.handleHoverBrowser(index)
+                                        }
+                                    }
+                                )
+                                .id(browser.id)
                             }
                         }
-                    )
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 8)
+                    }
+                    .scrollDisabled(!isScrollable)
+                    .frame(height: min(contentHeight, 370))
+                    .onChange(of: controller.state.selectedBrowserIndex, initial: true) { _, newIndex in
+                        guard newIndex >= 0, newIndex < count else { return }
+                        let anchor: UnitPoint? = newIndex == 0 ? .top : (newIndex == count - 1 ? .bottom : nil)
+                        proxy.scrollTo(browsers[newIndex].id, anchor: anchor)
+                    }
                 }
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 8)
     }
 
     private var emptyBrowsersState: some View {
@@ -272,29 +292,11 @@ public struct PickerRootView: View {
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 24)
-                    } else if filtered.count <= 6 {
-                        VStack(spacing: 3) {
-                            ForEach(Array(filtered.enumerated()), id: \.element.id) { index, profile in
-                                ProfileRowView(
-                                    profile: profile,
-                                    slotNumber: index < 9 ? index + 1 : nil,
-                                    isSelected: controller.state.selectedProfileIndex == index,
-                                    onSelect: {
-                                        controller.send(.clickProfile(index))
-                                    },
-                                    onHover: { hovering in
-                                        if hovering {
-                                            controller.send(.hoverProfile(index))
-                                        }
-                                    }
-                                )
-                            }
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 6)
                     } else {
+                        let contentHeight = CGFloat(filtered.count) * 47 + CGFloat(max(0, filtered.count - 1)) * 3 + 12
+                        let isScrollable = contentHeight > 312
                         ScrollViewReader { proxy in
-                            ScrollView(.vertical, showsIndicators: true) {
+                            ScrollView(.vertical, showsIndicators: isScrollable) {
                                 VStack(spacing: 3) {
                                     ForEach(Array(filtered.enumerated()), id: \.element.id) { index, profile in
                                         ProfileRowView(
@@ -306,7 +308,7 @@ public struct PickerRootView: View {
                                             },
                                             onHover: { hovering in
                                                 if hovering {
-                                                    controller.send(.hoverProfile(index))
+                                                    controller.handleHoverProfile(index)
                                                 }
                                             }
                                         )
@@ -316,13 +318,16 @@ public struct PickerRootView: View {
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 6)
                             }
-                            .frame(height: 312)
-                            .onChange(of: controller.state.selectedProfileIndex) { _, newIndex in
-                                if newIndex >= 0, newIndex < filtered.count {
-                                    withAnimation(.easeOut(duration: 0.12)) {
-                                        proxy.scrollTo(filtered[newIndex].id, anchor: .center)
-                                    }
-                                }
+                            .scrollDisabled(!isScrollable)
+                            .frame(height: min(contentHeight, 312))
+                            .onChange(of: controller.state.selectedProfileIndex, initial: true) { _, newIndex in
+                                scrollToSelectedProfile(newIndex, filtered: filtered, proxy: proxy)
+                            }
+                            .onChange(of: filterQuery) { _, _ in
+                                scrollToSelectedProfile(controller.state.selectedProfileIndex, filtered: filtered, proxy: proxy)
+                            }
+                            .onChange(of: browserID) { _, _ in
+                                scrollToSelectedProfile(controller.state.selectedProfileIndex, filtered: filtered, proxy: proxy)
                             }
                         }
                     }
@@ -364,6 +369,16 @@ public struct PickerRootView: View {
                 }
             }
         }
+    }
+
+    private func scrollToSelectedProfile(
+        _ index: Int,
+        filtered: [BrowserProfile],
+        proxy: ScrollViewProxy
+    ) {
+        guard index >= 0, index < filtered.count else { return }
+        let anchor: UnitPoint? = index == 0 ? .top : (index == filtered.count - 1 ? .bottom : nil)
+        proxy.scrollTo(filtered[index].id, anchor: anchor)
     }
 
     private func profilesBreadcrumb(browser: BrowserApp?, filterQuery: String) -> some View {

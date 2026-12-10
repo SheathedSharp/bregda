@@ -21,6 +21,7 @@ public final class PickerController {
 
     private var demoProfileOverrides: [String: ProfileLoadState] = [:]
     private var dismissAfterCopyTask: Task<Void, Never>?
+    private var hoverGate = PointerHoverGate()
 
     public init(
         preferences: PreferencesStore = PreferencesStore(),
@@ -62,12 +63,43 @@ public final class PickerController {
         )
 
         preloadProfiles(for: browsers)
+        hoverGate.lock(at: Self.currentPointerPoint())
     }
 
     public func send(_ input: PickerInput) {
+        if Self.shouldLockHover(for: input) {
+            hoverGate.lock(at: Self.currentPointerPoint())
+        }
         let (nextState, effect) = PickerReducer.reduce(state: state, input: input)
         state = nextState
         handle(effect)
+    }
+
+    public func handleHoverBrowser(_ index: Int, pointerLocation: NSPoint = NSEvent.mouseLocation) {
+        let point = PointerPoint(x: pointerLocation.x, y: pointerLocation.y)
+        guard hoverGate.shouldAcceptHover(at: point) else { return }
+        send(.hoverBrowser(index))
+    }
+
+    public func handleHoverProfile(_ index: Int, pointerLocation: NSPoint = NSEvent.mouseLocation) {
+        let point = PointerPoint(x: pointerLocation.x, y: pointerLocation.y)
+        guard hoverGate.shouldAcceptHover(at: point) else { return }
+        send(.hoverProfile(index))
+    }
+
+    private static func currentPointerPoint() -> PointerPoint {
+        let p = NSEvent.mouseLocation
+        return PointerPoint(x: p.x, y: p.y)
+    }
+
+    private static func shouldLockHover(for input: PickerInput) -> Bool {
+        switch input {
+        case .moveUp, .moveDown, .drillIn, .back, .escape, .openBrowserProfiles, .selectProfileSlot,
+             .typeCharacter, .backspace, .profilesLoaded:
+            return true
+        default:
+            return false
+        }
     }
 
     public func icon(for browser: BrowserApp) -> NSImage {
