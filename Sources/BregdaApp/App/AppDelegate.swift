@@ -582,7 +582,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let viewModel = PreferencesViewModel(
             preferences: preferences,
             profileRepository: profileRepository,
-            hotKeyManager: hotKeyManager
+            hotKeyManager: hotKeyManager,
+            onPreviewLaunchWarp: { [weak self] in
+                self?.previewLaunchWarpAnimation()
+            },
+            onPreviewAutoRouteHUD: { [weak self] in
+                self?.previewAutoRouteWarpHUD()
+            }
         )
         let hosting = NSHostingController(rootView: PreferencesView(viewModel: viewModel))
         let window = NSWindow(contentViewController: hosting)
