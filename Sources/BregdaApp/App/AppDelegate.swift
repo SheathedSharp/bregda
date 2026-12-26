@@ -841,10 +841,100 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // 1. Main browsers picker (Dark & Light)
         pickerController.present(url: sampleURL)
+        pickerController.setStaticSnapshotReady(withWarp: false)
         writeSnapshot(name: "picker-browsers-dark.png", dark: true)
         writeSnapshot(name: "picker-browsers-light.png", dark: false)
 
-        // 2. Chrome Profiles drawer (⌘2 -> ↓)
+        // 1b. Active-tab handoff strip + Launch Warp mid-flight snapshot
+        pickerController.present(
+            url: sampleURL,
+            source: LinkSourceContext(bundleIdentifier: "com.apple.Safari", appName: "Safari", origin: .activeBrowserTab),
+            preselectedBrowserIndex: min(1, max(0, pickerController.state.browsers.count - 1))
+        )
+        pickerController.setStaticSnapshotReady(withWarp: false)
+        writeSnapshot(name: "picker-tab-handoff-dark.png", dark: true)
+
+        pickerController.setStaticWarpSnapshotState(browserIndex: min(1, max(0, pickerController.state.browsers.count - 1)))
+        writeSnapshot(name: "picker-launch-warp-dark.png", dark: true)
+        pickerController.cancelLaunchWarp()
+
+        // 1c. Auto-Route Liquid Glass Warp HUD (Dark & Light)
+        if let chrome = pickerController.state.browsers.first(where: \.supportsProfiles) ?? pickerController.state.browsers.first {
+            let workProfile = pickerController.resolveProfile(directoryName: "Profile 1", for: chrome)
+            let accent = pickerController.accentColor(for: chrome, profile: workProfile)
+            let hudState = WarpHUDState()
+            hudState.payload = WarpHUDPayload(
+                url: sampleURL,
+                browser: chrome,
+                browserIcon: pickerController.icon(for: chrome),
+                profile: workProfile,
+                profileDirectoryFallback: workProfile?.directoryName ?? "Work",
+                subtitle: "Kept in \(chrome.name) · \(workProfile?.displayName ?? "Work")",
+                accentColor: accent,
+                isPreview: true
+            )
+            hudState.markShift = 1.08
+            hudState.trackGlow = 0.92
+            hudState.beamProgress = 0.78
+            hudState.sheenPhase = 0.52
+            hudState.iconBloom = 1.04
+
+            for (name, dark) in [("warp-hud-dark.png", true), ("warp-hud-light.png", false)] {
+                let hudContent = BregdaWarpHUDView(
+                    state: hudState,
+                    showFallbackBorder: true,
+                    onHoverChange: { _ in },
+                    onSwitch: {}
+                )
+                .background(
+                    ZStack {
+                        RoundedRectangle(cornerRadius: BregdaWarpHUDPanel.cornerRadius, style: .continuous)
+                            .fill(
+                                dark
+                                    ? Color(red: 0.11, green: 0.12, blue: 0.15, opacity: 0.88)
+                                    : Color(red: 0.97, green: 0.975, blue: 0.99, opacity: 0.90)
+                            )
+                        RoundedRectangle(cornerRadius: BregdaWarpHUDPanel.cornerRadius, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: dark
+                                        ? [Color.white.opacity(0.09), Color.clear, Color.black.opacity(0.14)]
+                                        : [Color.white.opacity(0.55), Color.clear, Color.black.opacity(0.03)],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+                    }
+                )
+                .clipShape(RoundedRectangle(cornerRadius: BregdaWarpHUDPanel.cornerRadius, style: .continuous))
+                .shadow(color: .black.opacity(dark ? 0.45 : 0.18), radius: 26, y: 14)
+                .padding(40)
+                .background(
+                    LinearGradient(
+                        colors: dark
+                            ? [Color(red: 0.06, green: 0.07, blue: 0.10), Color(red: 0.11, green: 0.12, blue: 0.16)]
+                            : [Color(red: 0.87, green: 0.89, blue: 0.93), Color(red: 0.93, green: 0.93, blue: 0.96)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .environment(\.colorScheme, dark ? .dark : .light)
+                .environment(\.controlActiveState, .key)
+
+                let renderer = ImageRenderer(content: hudContent)
+                renderer.scale = 2.0
+                if let cgImage = renderer.cgImage {
+                    let rep = NSBitmapImageRep(cgImage: cgImage)
+                    if let png = rep.representation(using: .png, properties: [:]) {
+                        try? png.write(to: dir.appendingPathComponent(name))
+                    }
+                }
+            }
+        }
+
+        // 2. Chrome Profiles drawer (⌘⇧2 -> ↓)
+        pickerController.present(url: sampleURL)
+        pickerController.setStaticSnapshotReady(withWarp: false)
         if let chromeIdx = pickerController.state.browsers.firstIndex(where: \.supportsProfiles) {
             pickerController.send(.openBrowserProfiles(slot: chromeIdx + 1))
             pickerController.send(.moveDown)

@@ -434,31 +434,33 @@ public struct ShiftedSlipTrackView: View {
     public var body: some View {
         GeometryReader { geo in
             let clamped = max(0, min(1, progress))
-            let trailWidth = max(24, geo.size.width * (0.28 + 0.76 * clamped))
+            let fullWidth = geo.size.width
+            let beamHead = min(1.0, 0.24 + 0.86 * clamped)
+            let beamTail = max(0.0, beamHead - 0.58)
 
             ZStack(alignment: .leading) {
-                // Soft recessed ambient trail
+                // Full-width recessed luminous slip channel (no hard mid-row box edge)
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .fill(
                         LinearGradient(
                             stops: [
-                                .init(color: accent.opacity(0.05), location: 0.0),
-                                .init(color: accent.opacity(0.26 * clamped), location: 0.48),
-                                .init(color: accent.opacity(0.44 * clamped), location: 0.85),
-                                .init(color: Color.white.opacity(0.32 * clamped), location: 1.0),
+                                .init(color: accent.opacity(0.04 * clamped), location: 0.0),
+                                .init(color: accent.opacity(0.18 * clamped), location: max(0.05, beamTail)),
+                                .init(color: accent.opacity(0.36 * clamped), location: min(0.95, beamHead)),
+                                .init(color: accent.opacity(0.12 * clamped), location: 1.0),
                             ],
                             startPoint: .leading,
                             endPoint: .trailing
                         )
                     )
-                    .frame(width: trailWidth)
                     .overlay(
                         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                             .strokeBorder(
                                 LinearGradient(
-                                    colors: [
-                                        accent.opacity(0.18 * clamped),
-                                        Color.white.opacity(0.45 * clamped),
+                                    stops: [
+                                        .init(color: accent.opacity(0.14 * clamped), location: 0.0),
+                                        .init(color: Color.white.opacity(0.46 * clamped), location: min(0.95, beamHead)),
+                                        .init(color: accent.opacity(0.20 * clamped), location: 1.0),
                                     ],
                                     startPoint: .leading,
                                     endPoint: .trailing
@@ -467,22 +469,34 @@ public struct ShiftedSlipTrackView: View {
                             )
                     )
 
-                // Crisp central specular speed filament
-                Capsule()
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                .clear,
-                                accent.opacity(0.55 * clamped),
-                                Color.white.opacity(0.75 * clamped),
-                            ],
-                            startPoint: .leading,
-                            endPoint: .trailing
+                // Architectural top & bottom luminous guide rails (clear of text!)
+                VStack {
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [.clear, accent.opacity(0.70 * clamped), Color.white.opacity(0.85 * clamped), .clear],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
                         )
-                    )
-                    .frame(width: trailWidth * 0.72, height: 2.2)
-                    .offset(x: trailWidth * 0.22)
-                    .blur(radius: 0.8)
+                        .frame(width: fullWidth * 0.62, height: 1.5)
+                        .offset(x: fullWidth * (clamped * 0.42 - 0.04))
+
+                    Spacer()
+
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [.clear, accent.opacity(0.65 * clamped), Color.white.opacity(0.80 * clamped), .clear],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .frame(width: fullWidth * 0.58, height: 1.5)
+                        .offset(x: fullWidth * (clamped * 0.46 - 0.06))
+                }
+                .padding(.vertical, 1)
+                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             }
             .opacity(Double(clamped))
         }

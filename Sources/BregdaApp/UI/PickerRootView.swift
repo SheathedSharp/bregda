@@ -1147,10 +1147,12 @@ private struct BrowserRowView: View {
                             emphasized: isSelected || isWarpTarget,
                             glowTint: isWarpTarget ? accentColor : nil
                         )
+                        .opacity(isWarpTarget ? max(0, 1 - Double(warpProgress) * 1.45) : 1)
                     }
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.leading, 14)
+            .padding(.trailing, 11)
             .padding(.vertical, 8)
             .offset(x: rowOffsetX)
         }
@@ -1313,8 +1315,10 @@ private struct ProfileRowView: View {
                         KeycapBadge(text: "\(slot)", emphasized: false, glowTint: nil)
                     }
                 }
+                .opacity(isWarpTarget ? max(0, 1 - Double(warpProgress) * 1.45) : 1)
             }
-            .padding(.horizontal, 12)
+            .padding(.leading, 14)
+            .padding(.trailing, 11)
             .padding(.vertical, 7)
             .offset(x: rowOffsetX)
         }

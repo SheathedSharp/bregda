@@ -484,9 +484,9 @@ private struct WarpTrackBeam: View {
                     .fill(
                         LinearGradient(
                             colors: [
-                                accent.opacity(0.18),
-                                accent.opacity(0.85),
-                                Color.white.opacity(0.95),
+                                accent.opacity(0.24),
+                                accent.opacity(0.92),
+                                accent.opacity(0.98),
                             ],
                             startPoint: .leading,
                             endPoint: .trailing
@@ -499,12 +499,13 @@ private struct WarpTrackBeam: View {
                 HStack(spacing: -2) {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 8.5, weight: .bold))
-                        .opacity(0.45)
+                        .opacity(0.55)
                     Image(systemName: "chevron.right")
                         .font(.system(size: 9.5, weight: .heavy))
                 }
-                .foregroundStyle(Color.white.opacity(0.92))
-                .shadow(color: accent.opacity(0.9), radius: 4)
+                .foregroundStyle(Color.white)
+                .shadow(color: accent.opacity(0.95), radius: 3)
+                .shadow(color: Color.black.opacity(0.28), radius: 1.5)
                 .offset(x: max(0, min(w - 14, w * clamped - 12)))
                 .opacity(clamped > 0.05 ? 1 : 0)
             }
