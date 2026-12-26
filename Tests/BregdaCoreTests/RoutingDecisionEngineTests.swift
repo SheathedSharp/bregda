@@ -209,4 +209,20 @@ import Testing
         }
         #expect(chromeNextIdx == 1)
     }
+
+    @Test func showPickerPreservesOriginalURLForInteractiveTrackerToggle() {
+        let decision = RoutingDecisionEngine.decide(
+            url: TestFixtures.sampleURL,
+            source: LinkSourceContext(bundleIdentifier: "com.apple.Terminal", appName: "Terminal", origin: .externalClick),
+            activeBrowsers: browsers,
+            inBrowserLinkBehavior: .ask,
+            rules: [],
+            stripTrackingParamsByDefault: true
+        )
+        guard case let .showPicker(shownURL, _, _) = decision else {
+            Issue.record("Expected showPicker")
+            return
+        }
+        #expect(shownURL == TestFixtures.sampleURL)
+    }
 }

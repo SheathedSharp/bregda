@@ -26,13 +26,13 @@ public enum RoutingDecisionEngine {
         isOptionKeyHeld: Bool = false,
         forceShowPicker: Bool = false
     ) -> RoutingDecision {
-        let resolvedURL = stripTrackingParamsByDefault
+        let autoRouteURL = stripTrackingParamsByDefault
             ? URLDisplayFormatter.format(url).cleanedURL
             : url
 
         if isOptionKeyHeld {
             return .showPicker(
-                url: resolvedURL,
+                url: url,
                 preselectedBrowserIndex: 0,
                 reason: .forcedByModifier
             )
@@ -42,7 +42,7 @@ public enum RoutingDecisionEngine {
             let index = smartHandoffPreselectionIndex(source: source, activeBrowsers: activeBrowsers)
             let reason: RoutingReason = source.origin == .bregdaScheme ? .forcedByScheme : .activeTabHandoff
             return .showPicker(
-                url: resolvedURL,
+                url: url,
                 preselectedBrowserIndex: index,
                 reason: reason
             )
@@ -52,14 +52,14 @@ public enum RoutingDecisionEngine {
         case .activeBrowserTab:
             let index = smartHandoffPreselectionIndex(source: source, activeBrowsers: activeBrowsers)
             return .showPicker(
-                url: resolvedURL,
+                url: url,
                 preselectedBrowserIndex: index,
                 reason: .activeTabHandoff
             )
 
         case .clipboard, .manual:
             return .showPicker(
-                url: resolvedURL,
+                url: url,
                 preselectedBrowserIndex: 0,
                 reason: .defaultPicker
             )
@@ -69,11 +69,11 @@ public enum RoutingDecisionEngine {
         }
 
         // 1. Evaluate explicit user rules in priority order.
-        for rule in rules where rule.matches(url: resolvedURL, source: source) {
+        for rule in rules where rule.matches(url: url, source: source) {
             switch rule.action {
             case .alwaysAsk:
                 return .showPicker(
-                    url: resolvedURL,
+                    url: url,
                     preselectedBrowserIndex: 0,
                     reason: .matchedRule(rule)
                 )
@@ -83,7 +83,7 @@ public enum RoutingDecisionEngine {
                     return .autoRoute(
                         browser: browser,
                         profileDirectory: profileDirectory,
-                        url: resolvedURL,
+                        url: autoRouteURL,
                         reason: .matchedRule(rule)
                     )
                 }
@@ -95,7 +95,7 @@ public enum RoutingDecisionEngine {
                     return .autoRoute(
                         browser: browser,
                         profileDirectory: source.inferredProfileDirectory,
-                        url: resolvedURL,
+                        url: autoRouteURL,
                         reason: .matchedRule(rule)
                     )
                 }
@@ -112,21 +112,21 @@ public enum RoutingDecisionEngine {
                 return .autoRoute(
                     browser: sourceBrowser,
                     profileDirectory: source.inferredProfileDirectory,
-                    url: resolvedURL,
+                    url: autoRouteURL,
                     reason: .sourceBrowserAutoReturn(sourceAppName: source.appName ?? sourceBrowser.name)
                 )
 
             case .preferOtherBrowser:
                 let otherIndex = firstOtherBrowserIndex(excluding: hostID, in: activeBrowsers)
                 return .showPicker(
-                    url: resolvedURL,
+                    url: url,
                     preselectedBrowserIndex: otherIndex,
                     reason: .sourceBrowserPreferOther
                 )
 
             case .ask:
                 return .showPicker(
-                    url: resolvedURL,
+                    url: url,
                     preselectedBrowserIndex: 0,
                     reason: .defaultPicker
                 )
@@ -134,7 +134,7 @@ public enum RoutingDecisionEngine {
         }
 
         return .showPicker(
-            url: resolvedURL,
+            url: url,
             preselectedBrowserIndex: 0,
             reason: .defaultPicker
         )
