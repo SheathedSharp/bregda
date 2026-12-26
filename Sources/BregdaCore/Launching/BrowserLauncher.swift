@@ -9,11 +9,15 @@ public final class BrowserLauncher: @unchecked Sendable {
     public init() {}
 
     public func launch(browser: BrowserApp, profile: BrowserProfile?, url: URL) throws {
+        try launch(browser: browser, profileDirectory: profile?.directoryName, url: url)
+    }
+
+    public func launch(browser: BrowserApp, profileDirectory: String?, url: URL) throws {
         let isRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: browser.bundleIdentifier).isEmpty
         let executableURL = Bundle(url: browser.appURL)?.executableURL
         let strategy = BrowserLaunchPlan.build(
             browser: browser,
-            explicitProfile: profile,
+            explicitProfileDirectory: profileDirectory,
             url: url,
             isBrowserAlreadyRunning: isRunning,
             executableURL: executableURL
