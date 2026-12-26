@@ -41,4 +41,34 @@ import Testing
         store.openPickerShortcutPreference = nil
         #expect(store.effectiveOpenPickerShortcut == .defaultOpenPicker)
     }
+
+    @Test func routingAndMotionPreferencesDefaultsAndRoundTrip() {
+        let suite = UserDefaults(suiteName: UUID().uuidString)!
+        let store = PreferencesStore(userDefaults: suite)
+
+        #expect(store.inBrowserLinkBehavior == .returnToSourceBrowser)
+        #expect(store.routingRules.isEmpty)
+        #expect(store.captureActiveBrowserTabOnShortcut == true)
+        #expect(store.motionStyle == .expressive)
+        #expect(store.showWarpHUDOnAutoRoute == true)
+
+        let rule = RoutingRule(
+            sourceAppBundleID: "com.tencent.xinWeChat",
+            sourceAppName: "WeChat",
+            domainPattern: "github.com",
+            action: .openInBrowser(bundleID: "com.google.Chrome", profileDirectory: "Profile 1")
+        )
+        store.inBrowserLinkBehavior = .preferOtherBrowser
+        store.routingRules = [rule]
+        store.captureActiveBrowserTabOnShortcut = false
+        store.motionStyle = .subtle
+        store.showWarpHUDOnAutoRoute = false
+
+        let reloaded = PreferencesStore(userDefaults: suite)
+        #expect(reloaded.inBrowserLinkBehavior == .preferOtherBrowser)
+        #expect(reloaded.routingRules == [rule])
+        #expect(reloaded.captureActiveBrowserTabOnShortcut == false)
+        #expect(reloaded.motionStyle == .subtle)
+        #expect(reloaded.showWarpHUDOnAutoRoute == false)
+    }
 }

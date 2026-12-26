@@ -12,6 +12,11 @@ public final class PreferencesStore: @unchecked Sendable {
         static let folderBookmarkPrefix = "folderBookmark."
         static let stripTrackingParamsByDefault = "stripTrackingParamsByDefault"
         static let openPickerShortcutPreference = "openPickerShortcutPreference"
+        static let inBrowserLinkBehavior = "inBrowserLinkBehavior"
+        static let routingRules = "routingRules"
+        static let captureActiveBrowserTabOnShortcut = "captureActiveBrowserTabOnShortcut"
+        static let motionStyle = "motionStyle"
+        static let showWarpHUDOnAutoRoute = "showWarpHUDOnAutoRoute"
     }
 
     public init(userDefaults: UserDefaults = .standard) {
@@ -44,6 +49,91 @@ public final class PreferencesStore: @unchecked Sendable {
     public var stripTrackingParamsByDefault: Bool {
         get { synchronized { userDefaults.bool(forKey: Keys.stripTrackingParamsByDefault) } }
         set { synchronized { userDefaults.set(newValue, forKey: Keys.stripTrackingParamsByDefault) } }
+    }
+
+    public var inBrowserLinkBehavior: InBrowserLinkBehavior {
+        get {
+            synchronized {
+                guard let raw = userDefaults.string(forKey: Keys.inBrowserLinkBehavior),
+                      let parsed = InBrowserLinkBehavior(rawValue: raw)
+                else {
+                    return .returnToSourceBrowser
+                }
+                return parsed
+            }
+        }
+        set {
+            synchronized {
+                userDefaults.set(newValue.rawValue, forKey: Keys.inBrowserLinkBehavior)
+            }
+        }
+    }
+
+    public var routingRules: [RoutingRule] {
+        get {
+            synchronized {
+                guard let data = userDefaults.data(forKey: Keys.routingRules) else {
+                    return []
+                }
+                return (try? JSONDecoder().decode([RoutingRule].self, from: data)) ?? []
+            }
+        }
+        set {
+            synchronized {
+                guard let data = try? JSONEncoder().encode(newValue) else { return }
+                userDefaults.set(data, forKey: Keys.routingRules)
+            }
+        }
+    }
+
+    public var captureActiveBrowserTabOnShortcut: Bool {
+        get {
+            synchronized {
+                guard userDefaults.object(forKey: Keys.captureActiveBrowserTabOnShortcut) != nil else {
+                    return true
+                }
+                return userDefaults.bool(forKey: Keys.captureActiveBrowserTabOnShortcut)
+            }
+        }
+        set {
+            synchronized {
+                userDefaults.set(newValue, forKey: Keys.captureActiveBrowserTabOnShortcut)
+            }
+        }
+    }
+
+    public var motionStyle: MotionStyle {
+        get {
+            synchronized {
+                guard let raw = userDefaults.string(forKey: Keys.motionStyle),
+                      let parsed = MotionStyle(rawValue: raw)
+                else {
+                    return .expressive
+                }
+                return parsed
+            }
+        }
+        set {
+            synchronized {
+                userDefaults.set(newValue.rawValue, forKey: Keys.motionStyle)
+            }
+        }
+    }
+
+    public var showWarpHUDOnAutoRoute: Bool {
+        get {
+            synchronized {
+                guard userDefaults.object(forKey: Keys.showWarpHUDOnAutoRoute) != nil else {
+                    return true
+                }
+                return userDefaults.bool(forKey: Keys.showWarpHUDOnAutoRoute)
+            }
+        }
+        set {
+            synchronized {
+                userDefaults.set(newValue, forKey: Keys.showWarpHUDOnAutoRoute)
+            }
+        }
     }
 
     public var openPickerShortcutPreference: GlobalShortcutPreference? {
