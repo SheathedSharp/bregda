@@ -21,6 +21,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     )
 
     private var panel: SpotlightGlassPanel?
+    private var warpHUDPanel: BregdaWarpHUDPanel?
     private var preferencesWindow: NSWindow?
     private var preferencesViewModel: PreferencesViewModel?
     private var statusItem: NSStatusItem?
@@ -39,6 +40,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let isTransientCLI = CommandLine.arguments.contains("--render-preview")
             || CommandLine.arguments.contains("--capture-window")
+            || CommandLine.arguments.contains("--capture-warp-hud")
         if !isTransientCLI {
             hotKeyManager.onTrigger = { [weak self] in
                 self?.togglePickerFromGlobalHotKey()
@@ -116,6 +118,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private func setupPickerController() {
         pickerController.onDismiss = { [weak self] shouldHide in
             self?.panel?.dismiss(hideApp: shouldHide)
+        }
+        pickerController.onLaunchWarp = { [weak self] motion in
+            self?.panel?.dismissWithShiftedWarp(motion: motion)
         }
         pickerController.onOpenPreferences = { [weak self] in
             self?.openPreferences()
@@ -303,6 +308,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         source: LinkSourceContext,
         reason: RoutingReason
     ) {
+        // 1. Zero-latency launch on frame 0.
         do {
             try pickerController.launcher.launch(
                 browser: browser,
@@ -312,6 +318,130 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         } catch {
             NSLog("Bregda auto-route launch failed for %@: %@", browser.name, error.localizedDescription)
             presentPicker(for: url, source: source, preselectedBrowserIndex: 0)
+            return
+        }
+
+        // 2. Present the floating Liquid Glass Warp HUD so the user sees where the link went
+        //    and can click "Switch" to intercept at any time.
+        guard preferences.showWarpHUDOnAutoRoute else { return }
+
+        let resolvedProfile = pickerController.resolveProfile(directoryName: profileDirectory, for: browser)
+        let accent = pickerController.accentColor(for: browser, profile: resolvedProfile)
+        let subtitle = Self.warpHUDSubtitle(
+            browser: browser,
+            profile: resolvedProfile,
+            profileDirectory: profileDirectory,
+            reason: reason
+        )
+
+        let payload = WarpHUDPayload(
+            url: url,
+            browser: browser,
+            browserIcon: pickerController.icon(for: browser),
+            profile: resolvedProfile,
+            profileDirectoryFallback: profileDirectory,
+            subtitle: subtitle,
+            accentColor: accent
+        )
+
+        presentWarpHUD(payload: payload) { [weak self] in
+            self?.presentPicker(for: url, source: source, preselectedBrowserIndex: 0)
+        }
+    }
+
+    public func presentWarpHUD(
+        payload: WarpHUDPayload,
+        staticForCapture: Bool = false,
+        onSwitch: @escaping () -> Void
+    ) {
+        if warpHUDPanel == nil {
+            warpHUDPanel = BregdaWarpHUDPanel()
+        }
+        let motion = EffectiveMotionProfile.resolve(preferences.motionStyle)
+        warpHUDPanel?.present(
+            payload: payload,
+            motion: motion,
+            staticForCapture: staticForCapture,
+            onSwitch: onSwitch
+        )
+    }
+
+    public func previewLaunchWarpAnimation() {
+        warpHUDPanel?.dismissImmediately()
+        let sampleURL = URL(string: "https://github.com/apple/swift-evolution/pull/2491")!
+        presentPicker(
+            for: sampleURL,
+            source: LinkSourceContext(bundleIdentifier: "com.apple.Safari", appName: "Safari", origin: .activeBrowserTab),
+            preselectedBrowserIndex: 0
+        )
+        let targetIndex = pickerController.state.browsers.count > 1 ? 1 : 0
+        let targetBrowser = pickerController.state.browsers.indices.contains(targetIndex)
+            ? pickerController.state.browsers[targetIndex]
+            : nil
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.58) { [weak self] in
+            self?.pickerController.triggerPreviewLaunchWarp(for: targetBrowser)
+        }
+    }
+
+    public func previewAutoRouteWarpHUD() {
+        let discovery = BrowserDiscovery.discoverInstalled(
+            preferences: preferences,
+            ownBundleID: Bundle.main.bundleIdentifier
+        )
+        let browser = discovery.activeBrowsers.first(where: \.supportsProfiles)
+            ?? discovery.activeBrowsers.first
+        guard let browser else { return }
+
+        let resolvedProfile = pickerController.resolveProfile(directoryName: browser.defaultProfileDirectory, for: browser)
+        let accent = pickerController.accentColor(for: browser, profile: resolvedProfile)
+        let sampleURL = URL(string: "https://github.com/SheathedSharp/bregda")!
+        let targetLabel = resolvedProfile.map { "\(browser.name) · \($0.displayName)" } ?? browser.name
+        let payload = WarpHUDPayload(
+            url: sampleURL,
+            browser: browser,
+            browserIcon: pickerController.icon(for: browser),
+            profile: resolvedProfile,
+            profileDirectoryFallback: browser.defaultProfileDirectory,
+            subtitle: "Auto-routed to \(targetLabel)",
+            accentColor: accent,
+            isPreview: true
+        )
+        presentWarpHUD(payload: payload) { [weak self] in
+            self?.presentPicker(
+                for: sampleURL,
+                source: LinkSourceContext(bundleIdentifier: browser.bundleIdentifier, appName: browser.name, origin: .externalClick)
+            )
+        }
+    }
+
+    private static func warpHUDSubtitle(
+        browser: BrowserApp,
+        profile: BrowserProfile?,
+        profileDirectory: String?,
+        reason: RoutingReason
+    ) -> String {
+        let targetName: String
+        if let profileName = profile?.displayName {
+            targetName = "\(browser.name) · \(profileName)"
+        } else if let dir = profileDirectory, !dir.isEmpty {
+            targetName = "\(browser.name) · \(dir)"
+        } else {
+            targetName = browser.name
+        }
+
+        switch reason {
+        case let .sourceBrowserAutoReturn(sourceAppName):
+            if let sourceAppName, sourceAppName != browser.name {
+                return "From \(sourceAppName) → \(targetName)"
+            }
+            return "Kept in \(targetName)"
+        case let .matchedRule(rule):
+            if let domain = rule.domainPattern {
+                return "Rule \(domain) → \(targetName)"
+            }
+            return "Auto-routed → \(targetName)"
+        default:
+            return "Opened in \(targetName)"
         }
     }
 
@@ -320,6 +450,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         source: LinkSourceContext = LinkSourceContext(origin: .manual),
         preselectedBrowserIndex: Int = 0
     ) {
+        warpHUDPanel?.dismissImmediately()
         if panel == nil {
             panel = SpotlightGlassPanel(controller: pickerController)
         }
@@ -556,16 +687,64 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
+        if let captureHUDIdx = args.firstIndex(of: "--capture-warp-hud"),
+           captureHUDIdx + 1 < args.count
+        {
+            let outPath = args[captureHUDIdx + 1]
+            let discovery = BrowserDiscovery.discoverInstalled(
+                preferences: preferences,
+                ownBundleID: Bundle.main.bundleIdentifier
+            )
+            if let browser = discovery.activeBrowsers.first(where: \.supportsProfiles) ?? discovery.activeBrowsers.first {
+                let profile = pickerController.resolveProfile(directoryName: "Profile 1", for: browser)
+                    ?? pickerController.resolveProfile(directoryName: browser.defaultProfileDirectory, for: browser)
+                let accent = pickerController.accentColor(for: browser, profile: profile)
+                let payload = WarpHUDPayload(
+                    url: URL(string: "https://github.com/apple/swift-evolution/pull/2491")!,
+                    browser: browser,
+                    browserIcon: pickerController.icon(for: browser),
+                    profile: profile,
+                    profileDirectoryFallback: profile?.directoryName ?? "Work",
+                    subtitle: "Kept in \(browser.name) · \(profile?.displayName ?? "Work")",
+                    accentColor: accent,
+                    isPreview: true
+                )
+                presentWarpHUD(payload: payload, staticForCapture: true) {}
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                    guard let self, let hud = self.warpHUDPanel else {
+                        NSApp.terminate(nil)
+                        return
+                    }
+                    let proc = Process()
+                    proc.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+                    proc.arguments = ["-x", "-o", "-l", String(hud.windowNumber), outPath]
+                    try? proc.run()
+                    proc.waitUntilExit()
+                    NSApp.terminate(nil)
+                }
+                return
+            }
+        }
+
         if let urlFlagIdx = args.firstIndex(of: "--url"),
            urlFlagIdx + 1 < args.count,
            let url = URL(string: args[urlFlagIdx + 1])
         {
-            presentPicker(for: url)
+            presentPicker(
+                for: url,
+                source: LinkSourceContext(bundleIdentifier: "com.apple.Safari", appName: "Safari", origin: .activeBrowserTab),
+                preselectedBrowserIndex: 0
+            )
             if args.contains("--open-profiles"),
                let chromeIdx = pickerController.state.browsers.firstIndex(where: \.supportsProfiles)
             {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
                     self?.pickerController.send(.openBrowserProfiles(slot: chromeIdx + 1))
+                }
+            }
+            if args.contains("--demo-launch-warp") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.20) { [weak self] in
+                    self?.pickerController.setStaticWarpSnapshotState(browserIndex: 1)
                 }
             }
             if let captureIdx = args.firstIndex(of: "--capture-window"),

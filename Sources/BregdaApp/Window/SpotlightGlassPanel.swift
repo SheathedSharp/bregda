@@ -1,11 +1,11 @@
 import AppKit
-import Foundation
 import BregdaCore
+import Foundation
 import SwiftUI
 
 @MainActor
 public final class SpotlightGlassPanel: NSPanel {
-    public static let defaultWidth: CGFloat = 448
+    public static let defaultWidth: CGFloat = 456
     public static let cornerRadius: CGFloat = 22
 
     private let controller: PickerController
@@ -13,6 +13,8 @@ public final class SpotlightGlassPanel: NSPanel {
     private var keyMonitor: Any?
     private var lastReportedHeight: CGFloat = 200
     private var isDismissing: Bool = false
+    private var isWarpingDismiss: Bool = false
+    private var warpDismissTask: Task<Void, Never>?
 
     public init(controller: PickerController) {
         self.controller = controller
@@ -44,16 +46,29 @@ public final class SpotlightGlassPanel: NSPanel {
     }
 
     public func presentAnimated() {
+        warpDismissTask?.cancel()
+        warpDismissTask = nil
         isDismissing = false
+        isWarpingDismiss = false
+        ignoresMouseEvents = false
+        level = .floating
         installKeyMonitor()
 
+        let motion = controller.effectiveMotionProfile
         let initialHeight = measureCurrentHeight()
         lastReportedHeight = initialHeight
-        positionOnActiveScreen(height: initialHeight)
-        layoutIfNeeded()
+        let targetFrame = computeActiveScreenFrame(height: initialHeight)
 
-        // Animate window alpha cleanly without ever mutating NSGlassEffectView's layer anchorPoint or transform.
-        alphaValue = 0
+        if motion.isEnabled && motion.arrivalDropY > 0 {
+            var startFrame = targetFrame
+            startFrame.origin.y += motion.arrivalDropY
+            setFrame(startFrame, display: true)
+            alphaValue = 0
+        } else {
+            setFrame(targetFrame, display: true)
+            alphaValue = motion.isEnabled ? 0 : 1
+        }
+        layoutIfNeeded()
 
         NSApp.activate(ignoringOtherApps: true)
         makeKeyAndOrderFront(nil)
@@ -67,18 +82,86 @@ public final class SpotlightGlassPanel: NSPanel {
             makeFirstResponder(nil)
         }
 
+        guard motion.isEnabled else {
+            alphaValue = 1.0
+            return
+        }
+
+        // Animate window frame & alpha cleanly without ever mutating NSGlassEffectView's layer anchorPoint or transform.
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.11
-            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            context.duration = max(0.11, motion.arrivalDuration)
+            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1.0, 0.3, 1.0)
+            animator().setFrame(targetFrame, display: true)
             animator().alphaValue = 1.0
         }
     }
 
-    public func dismiss(hideApp: Bool) {
-        guard !isDismissing else { return }
+    /// Plays the floating Shifted Slip warp exit above the activating target browser.
+    /// Does not steal clicks or focus from the newly activated browser (`ignoresMouseEvents = true`).
+    public func dismissWithShiftedWarp(motion: EffectiveMotionProfile) {
+        warpDismissTask?.cancel()
+        guard motion.isEnabled, isVisible else {
+            dismiss(hideApp: false)
+            return
+        }
+
+        isWarpingDismiss = true
         isDismissing = true
+        ignoresMouseEvents = true
+        removeKeyMonitor()
+        level = .statusBar
+
+        let holdMs = max(30, Int((motion.launchSurgeHold * 1000).rounded()))
+        let exitDuration = max(0.10, motion.launchPanelExitDuration)
+        let glideX = motion.launchPanelGlideX
+        let liftY = motion.launchPanelLiftY
+
+        warpDismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(holdMs))
+            guard !Task.isCancelled, let self, self.isWarpingDismiss else { return }
+
+            var exitFrame = self.frame
+            exitFrame.origin.x += glideX
+            exitFrame.origin.y += liftY
+
+            NSAnimationContext.runAnimationGroup({ context in
+                context.duration = exitDuration
+                context.timingFunction = CAMediaTimingFunction(controlPoints: 0.4, 0.0, 0.2, 1.0)
+                self.animator().setFrame(exitFrame, display: true)
+                self.animator().alphaValue = 0.0
+            }, completionHandler: { [weak self] in
+                Task { @MainActor [weak self] in
+                    guard let self, self.isWarpingDismiss else { return }
+                    self.finishWarpDismissCleanup()
+                }
+            })
+        }
+    }
+
+    private func finishWarpDismissCleanup() {
+        warpDismissTask?.cancel()
+        warpDismissTask = nil
+        orderOut(nil)
+        alphaValue = 1.0
+        level = .floating
+        ignoresMouseEvents = false
+        isWarpingDismiss = false
+        isDismissing = false
+        controller.cancelLaunchWarp()
+    }
+
+    public func dismiss(hideApp: Bool) {
+        warpDismissTask?.cancel()
+        warpDismissTask = nil
+        guard !isDismissing || isWarpingDismiss else { return }
+        isDismissing = true
+        isWarpingDismiss = false
+        ignoresMouseEvents = false
+        level = .floating
         removeKeyMonitor()
         orderOut(nil)
+        alphaValue = 1.0
+        controller.cancelLaunchWarp()
         if hideApp {
             NSApp.hide(nil)
         }
@@ -86,6 +169,7 @@ public final class SpotlightGlassPanel: NSPanel {
     }
 
     public func updateHeight(_ newHeight: CGFloat, animated: Bool) {
+        guard !isWarpingDismiss else { return }
         let clamped = clampHeight(newHeight)
         guard abs(clamped - lastReportedHeight) > 0.5 else { return }
         lastReportedHeight = clamped
@@ -98,7 +182,7 @@ public final class SpotlightGlassPanel: NSPanel {
 
         if animated && isVisible {
             NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.15
+                context.duration = 0.20
                 context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.25, 1.0)
                 animator().setFrame(targetFrame, display: true)
             }
@@ -109,7 +193,7 @@ public final class SpotlightGlassPanel: NSPanel {
 
     public override func resignKey() {
         super.resignKey()
-        if !controller.isPermissionPanelOpen && isVisible && !isDismissing {
+        if !controller.isPermissionPanelOpen && isVisible && !isDismissing && !isWarpingDismiss {
             dismiss(hideApp: false)
         }
     }
@@ -206,29 +290,27 @@ public final class SpotlightGlassPanel: NSPanel {
         }
     }
 
-    private func positionOnActiveScreen(height: CGFloat) {
+    private func computeActiveScreenFrame(height: CGFloat) -> NSRect {
         let mouseLocation = NSEvent.mouseLocation
         let screen = NSScreen.screens.first(where: { NSMouseInRect(mouseLocation, $0.frame, false) })
             ?? NSScreen.main
             ?? NSScreen.screens.first
 
         guard let visible = screen?.visibleFrame else {
-            setFrame(NSRect(x: 0, y: 0, width: Self.defaultWidth, height: height), display: true)
-            center()
-            return
+            return NSRect(x: 200, y: 400, width: Self.defaultWidth, height: height)
         }
 
         let x = visible.midX - Self.defaultWidth / 2
         // Anchor top edge near Spotlight's ergonomic upper-third sweet spot (~24% from top)
         let topY = visible.maxY - visible.height * 0.24
         let y = max(visible.minY + 24, topY - height)
-        setFrame(NSRect(x: round(x), y: round(y), width: Self.defaultWidth, height: height), display: true)
+        return NSRect(x: round(x), y: round(y), width: Self.defaultWidth, height: height)
     }
 
     private func installKeyMonitor() {
         removeKeyMonitor()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, self.isVisible, self.isKeyWindow else {
+            guard let self, self.isVisible, self.isKeyWindow, !self.isWarpingDismiss else {
                 return event
             }
             if self.handleKeyEvent(event) {
@@ -246,7 +328,7 @@ public final class SpotlightGlassPanel: NSPanel {
     }
 
     private func handleKeyEvent(_ event: NSEvent) -> Bool {
-        guard !controller.isPermissionPanelOpen else { return false }
+        guard !controller.isPermissionPanelOpen, !isWarpingDismiss else { return false }
         let firstResponder = firstResponder
         let isEditingURL = controller.state.isEditingURL || (firstResponder is NSTextView)
         guard let command = KeyEventTranslator.translate(
