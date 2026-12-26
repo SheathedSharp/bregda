@@ -30,6 +30,8 @@
 	<string>public.app-category.utilities</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Bregda reads the active tab URL from your frontmost browser when you summon the picker shortcut, so you can quickly move the current page to another browser or profile.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSUserActivityTypes</key>

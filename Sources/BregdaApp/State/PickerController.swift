@@ -7,6 +7,7 @@ import BregdaCore
 @Observable
 public final class PickerController {
     public private(set) var state: PickerState
+    public private(set) var sourceContext: LinkSourceContext = LinkSourceContext(origin: .manual)
     public private(set) var browserIcons: [String: NSImage] = [:]
     public private(set) var cachedProfileStates: [String: ProfileLoadState] = [:]
     public private(set) var isPermissionPanelOpen: Bool = false
@@ -41,12 +42,19 @@ public final class PickerController {
         self.demoProfileOverrides = overrides
     }
 
-    public func present(url: URL?, ownBundleID: String? = Bundle.main.bundleIdentifier) {
+    public func present(
+        url: URL?,
+        source: LinkSourceContext = LinkSourceContext(origin: .manual),
+        preselectedBrowserIndex: Int = 0,
+        ownBundleID: String? = Bundle.main.bundleIdentifier
+    ) {
         dismissAfterCopyTask?.cancel()
         copiedFlash = false
+        sourceContext = source
 
         let discovery = BrowserDiscovery.discoverInstalled(preferences: preferences, ownBundleID: ownBundleID)
         let browsers = discovery.activeBrowsers
+        let safeSelectedIndex = browsers.isEmpty ? 0 : min(max(0, preselectedBrowserIndex), browsers.count - 1)
 
         for browser in browsers {
             if browserIcons[browser.bundleIdentifier] == nil {
@@ -57,7 +65,7 @@ public final class PickerController {
         state = PickerState(
             url: url,
             browsers: browsers,
-            selectedBrowserIndex: 0,
+            selectedBrowserIndex: safeSelectedIndex,
             selectedProfileIndex: 0,
             mode: .browsers,
             useCleanedURL: preferences.stripTrackingParamsByDefault,

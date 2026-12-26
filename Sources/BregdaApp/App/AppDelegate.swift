@@ -5,8 +5,15 @@ import SwiftUI
 
 @MainActor
 public final class AppDelegate: NSObject, NSApplicationDelegate {
+    private struct PendingIncomingLink {
+        let url: URL
+        let source: LinkSourceContext
+        let isOptionKeyHeld: Bool
+    }
+
     private let preferences = PreferencesStore()
     private let hotKeyManager = GlobalHotKeyManager()
+    private let sourceAppResolver = SourceAppResolver()
     private lazy var profileRepository = ProfileRepository(preferences: preferences)
     private lazy var pickerController = PickerController(
         preferences: preferences,
@@ -19,7 +26,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
 
     private var hasFinishedLaunching = false
-    private var pendingURLs: [URL] = []
+    private var pendingIncomingLinks: [PendingIncomingLink] = []
+    private var activeTabFetchTask: Task<Void, Never>?
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
         hasFinishedLaunching = true
@@ -44,23 +52,27 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
         applyLaunchArgumentsIfNeeded()
 
-        if let first = pendingURLs.last {
-            pendingURLs.removeAll()
-            presentPicker(for: first)
+        if let latest = pendingIncomingLinks.last {
+            pendingIncomingLinks.removeAll()
+            handleIncomingURL(latest.url, source: latest.source, isOptionKeyHeld: latest.isOptionKeyHeld)
         }
     }
 
     public func applicationWillTerminate(_ notification: Notification) {
+        activeTabFetchTask?.cancel()
+        sourceAppResolver.stop()
         hotKeyManager.unregister()
     }
 
     public func application(_ application: NSApplication, open urls: [URL]) {
         guard let targetURL = urls.last else { return }
+        let source = sourceAppResolver.resolveIncomingSource(origin: .externalClick)
+        let isOptionHeld = NSEvent.modifierFlags.contains(.option)
         if !hasFinishedLaunching {
-            pendingURLs.append(targetURL)
+            pendingIncomingLinks.append(PendingIncomingLink(url: targetURL, source: source, isOptionKeyHeld: isOptionHeld))
             return
         }
-        presentPicker(for: targetURL)
+        handleIncomingURL(targetURL, source: source, isOptionKeyHeld: isOptionHeld)
     }
 
     public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -222,13 +234,100 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         return menu
     }
 
-    // MARK: - Picker Presentation
+    // MARK: - Picker Presentation & Smart Routing
 
-    public func presentPicker(for url: URL?) {
+    public func handleIncomingURL(
+        _ incomingURL: URL,
+        source: LinkSourceContext,
+        isOptionKeyHeld: Bool = false
+    ) {
+        activeTabFetchTask?.cancel()
+
+        let effectiveURL: URL
+        let effectiveSource: LinkSourceContext
+        let forcePicker: Bool
+
+        if let payload = URLInputParser.unwrapBregdaScheme(incomingURL) {
+            effectiveURL = payload.targetURL
+            effectiveSource = LinkSourceContext(
+                bundleIdentifier: source.bundleIdentifier,
+                appName: source.appName,
+                origin: .bregdaScheme
+            )
+            forcePicker = payload.forcePicker
+        } else {
+            effectiveURL = incomingURL
+            effectiveSource = source
+            forcePicker = false
+        }
+
+        let discovery = BrowserDiscovery.discoverInstalled(
+            preferences: preferences,
+            ownBundleID: Bundle.main.bundleIdentifier
+        )
+
+        let decision = RoutingDecisionEngine.decide(
+            url: effectiveURL,
+            source: effectiveSource,
+            activeBrowsers: discovery.activeBrowsers,
+            inBrowserLinkBehavior: preferences.inBrowserLinkBehavior,
+            rules: preferences.routingRules,
+            stripTrackingParamsByDefault: preferences.stripTrackingParamsByDefault,
+            isOptionKeyHeld: isOptionKeyHeld,
+            forceShowPicker: forcePicker
+        )
+
+        switch decision {
+        case let .autoRoute(browser, profileDirectory, resolvedURL, reason):
+            performAutoRoute(
+                browser: browser,
+                profileDirectory: profileDirectory,
+                url: resolvedURL,
+                source: effectiveSource,
+                reason: reason
+            )
+
+        case let .showPicker(resolvedURL, preselectedIndex, _):
+            presentPicker(
+                for: resolvedURL,
+                source: effectiveSource,
+                preselectedBrowserIndex: preselectedIndex
+            )
+        }
+    }
+
+    private func performAutoRoute(
+        browser: BrowserApp,
+        profileDirectory: String?,
+        url: URL,
+        source: LinkSourceContext,
+        reason: RoutingReason
+    ) {
+        do {
+            try pickerController.launcher.launch(
+                browser: browser,
+                profileDirectory: profileDirectory,
+                url: url
+            )
+        } catch {
+            NSLog("Bregda auto-route launch failed for %@: %@", browser.name, error.localizedDescription)
+            presentPicker(for: url, source: source, preselectedBrowserIndex: 0)
+        }
+    }
+
+    public func presentPicker(
+        for url: URL?,
+        source: LinkSourceContext = LinkSourceContext(origin: .manual),
+        preselectedBrowserIndex: Int = 0
+    ) {
         if panel == nil {
             panel = SpotlightGlassPanel(controller: pickerController)
         }
-        pickerController.present(url: url)
+        pickerController.present(
+            url: url,
+            source: source,
+            preselectedBrowserIndex: preselectedBrowserIndex
+        )
         panel?.presentAnimated()
     }
 
@@ -256,7 +355,69 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func openPickerFromClipboard() {
-        presentPicker(for: readClipboardURL())
+        activeTabFetchTask?.cancel()
+
+        let frontApp = sourceAppResolver.frontmostExternalApp()
+        let hostBundleID = BrowserSourceClassifier.hostBrowserBundleID(for: frontApp?.bundleIdentifier)
+
+        if preferences.captureActiveBrowserTabOnShortcut,
+           let bundleID = hostBundleID,
+           ActiveBrowserTabReader.isSupported(bundleIdentifier: bundleID)
+        {
+            let appName = frontApp?.localizedName ?? KnownBrowsers.info(for: bundleID)?.displayName
+            activeTabFetchTask = Task { @MainActor [weak self] in
+                let tabURL = await ActiveBrowserTabReader.fetchActiveTabURL(for: bundleID)
+                guard !Task.isCancelled, let self else { return }
+                if let tabURL {
+                    let source = LinkSourceContext(
+                        bundleIdentifier: bundleID,
+                        appName: appName,
+                        origin: .activeBrowserTab
+                    )
+                    let discovery = BrowserDiscovery.discoverInstalled(
+                        preferences: self.preferences,
+                        ownBundleID: Bundle.main.bundleIdentifier
+                    )
+                    let decision = RoutingDecisionEngine.decide(
+                        url: tabURL,
+                        source: source,
+                        activeBrowsers: discovery.activeBrowsers,
+                        inBrowserLinkBehavior: self.preferences.inBrowserLinkBehavior,
+                        rules: self.preferences.routingRules,
+                        stripTrackingParamsByDefault: self.preferences.stripTrackingParamsByDefault,
+                        forceShowPicker: true
+                    )
+                    if case let .showPicker(resolvedURL, preselectedIndex, _) = decision {
+                        self.presentPicker(
+                            for: resolvedURL,
+                            source: source,
+                            preselectedBrowserIndex: preselectedIndex
+                        )
+                        return
+                    }
+                }
+                self.presentPickerFromClipboardFallback()
+            }
+            return
+        }
+
+        presentPickerFromClipboardFallback()
+    }
+
+    private func presentPickerFromClipboardFallback() {
+        if let clipboardURL = readClipboardURL() {
+            presentPicker(
+                for: clipboardURL,
+                source: LinkSourceContext(origin: .clipboard),
+                preselectedBrowserIndex: 0
+            )
+        } else {
+            presentPicker(
+                for: nil,
+                source: LinkSourceContext(origin: .manual),
+                preselectedBrowserIndex: 0
+            )
+        }
     }
 
     private func readClipboardURL() -> URL? {
