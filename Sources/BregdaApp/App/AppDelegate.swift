@@ -119,8 +119,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         pickerController.onDismiss = { [weak self] shouldHide in
             self?.panel?.dismiss(hideApp: shouldHide)
         }
-        pickerController.onLaunchWarp = { [weak self] motion in
-            self?.panel?.dismissWithShiftedWarp(motion: motion)
+        pickerController.onLaunchPortalMorph = { [weak self] motion in
+            self?.panel?.dismissWithPortalMorph(motion: motion)
         }
         pickerController.onOpenPreferences = { [weak self] in
             self?.openPreferences()
@@ -321,13 +321,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
-        // 2. Present the floating Liquid Glass Warp HUD so the user sees where the link went
+        // 2. Present the floating Dynamic Island Liquid Glass capsule so the user sees where the link went
         //    and can click "Switch" to intercept at any time.
         guard preferences.showWarpHUDOnAutoRoute else { return }
 
         let resolvedProfile = pickerController.resolveProfile(directoryName: profileDirectory, for: browser)
-        let accent = pickerController.accentColor(for: browser, profile: resolvedProfile)
-        let subtitle = Self.warpHUDSubtitle(
+        let (targetLabel, contextLabel) = Self.warpHUDLabels(
             browser: browser,
             profile: resolvedProfile,
             profileDirectory: profileDirectory,
@@ -340,8 +339,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             browserIcon: pickerController.icon(for: browser),
             profile: resolvedProfile,
             profileDirectoryFallback: profileDirectory,
-            subtitle: subtitle,
-            accentColor: accent
+            targetLabel: targetLabel,
+            contextLabel: contextLabel
         )
 
         presentWarpHUD(payload: payload) { [weak self] in
@@ -378,7 +377,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let targetBrowser = pickerController.state.browsers.indices.contains(targetIndex)
             ? pickerController.state.browsers[targetIndex]
             : nil
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.58) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.56) { [weak self] in
             self?.pickerController.triggerPreviewLaunchWarp(for: targetBrowser)
         }
     }
@@ -393,7 +392,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let browser else { return }
 
         let resolvedProfile = pickerController.resolveProfile(directoryName: browser.defaultProfileDirectory, for: browser)
-        let accent = pickerController.accentColor(for: browser, profile: resolvedProfile)
         let sampleURL = URL(string: "https://github.com/SheathedSharp/bregda")!
         let targetLabel = resolvedProfile.map { "\(browser.name) · \($0.displayName)" } ?? browser.name
         let payload = WarpHUDPayload(
@@ -402,8 +400,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             browserIcon: pickerController.icon(for: browser),
             profile: resolvedProfile,
             profileDirectoryFallback: browser.defaultProfileDirectory,
-            subtitle: "Auto-routed to \(targetLabel)",
-            accentColor: accent,
+            targetLabel: targetLabel,
+            contextLabel: "Auto-routed",
             isPreview: true
         )
         presentWarpHUD(payload: payload) { [weak self] in
@@ -414,34 +412,34 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private static func warpHUDSubtitle(
+    private static func warpHUDLabels(
         browser: BrowserApp,
         profile: BrowserProfile?,
         profileDirectory: String?,
         reason: RoutingReason
-    ) -> String {
-        let targetName: String
+    ) -> (targetLabel: String, contextLabel: String) {
+        let targetLabel: String
         if let profileName = profile?.displayName {
-            targetName = "\(browser.name) · \(profileName)"
+            targetLabel = "\(browser.name) · \(profileName)"
         } else if let dir = profileDirectory, !dir.isEmpty {
-            targetName = "\(browser.name) · \(dir)"
+            targetLabel = "\(browser.name) · \(dir)"
         } else {
-            targetName = browser.name
+            targetLabel = browser.name
         }
 
         switch reason {
         case let .sourceBrowserAutoReturn(sourceAppName):
             if let sourceAppName, sourceAppName != browser.name {
-                return "From \(sourceAppName) → \(targetName)"
+                return (targetLabel, "From \(sourceAppName)")
             }
-            return "Kept in \(targetName)"
+            return (targetLabel, "Kept in browser")
         case let .matchedRule(rule):
             if let domain = rule.domainPattern {
-                return "Rule \(domain) → \(targetName)"
+                return (targetLabel, "Rule · \(domain)")
             }
-            return "Auto-routed → \(targetName)"
+            return (targetLabel, "Matched rule")
         default:
-            return "Opened in \(targetName)"
+            return (targetLabel, "Auto-routed")
         }
     }
 
@@ -704,15 +702,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             if let browser = discovery.activeBrowsers.first(where: \.supportsProfiles) ?? discovery.activeBrowsers.first {
                 let profile = pickerController.resolveProfile(directoryName: "Profile 1", for: browser)
                     ?? pickerController.resolveProfile(directoryName: browser.defaultProfileDirectory, for: browser)
-                let accent = pickerController.accentColor(for: browser, profile: profile)
+                let targetLabel = profile.map { "\(browser.name) · \($0.displayName)" } ?? browser.name
                 let payload = WarpHUDPayload(
                     url: URL(string: "https://github.com/apple/swift-evolution/pull/2491")!,
                     browser: browser,
                     browserIcon: pickerController.icon(for: browser),
                     profile: profile,
                     profileDirectoryFallback: profile?.directoryName ?? "Work",
-                    subtitle: "Kept in \(browser.name) · \(profile?.displayName ?? "Work")",
-                    accentColor: accent,
+                    targetLabel: targetLabel,
+                    contextLabel: "Kept in browser",
                     isPreview: true
                 )
                 presentWarpHUD(payload: payload, staticForCapture: true) {}
@@ -750,7 +748,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             if args.contains("--demo-launch-warp") {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.20) { [weak self] in
-                    self?.pickerController.setStaticWarpSnapshotState(browserIndex: 1)
+                    self?.pickerController.setStaticSnapshotReady(portalBrowserIndex: 1)
                 }
             }
             if let captureIdx = args.firstIndex(of: "--capture-window"),
@@ -777,59 +775,55 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let sampleURL = URL(string: "https://github.com/apple/swift-evolution/pull/2491?utm_source=slack&fbclid=demo")!
 
-        func writeSnapshot(name: String, dark: Bool) {
-            let content = PickerRootView(
-                controller: pickerController,
-                showFallbackBorder: true,
-                useStaticPreviewHeader: true,
-                onMeasuredHeightChange: { _ in }
-            )
-                .background(
-                    ZStack {
-                        RoundedRectangle(cornerRadius: SpotlightGlassPanel.cornerRadius, style: .continuous)
-                            .fill(
-                                dark
-                                    ? Color(red: 0.11, green: 0.12, blue: 0.15, opacity: 0.86)
-                                    : Color(red: 0.97, green: 0.975, blue: 0.99, opacity: 0.88)
-                            )
-                        RoundedRectangle(cornerRadius: SpotlightGlassPanel.cornerRadius, style: .continuous)
-                            .fill(
-                                LinearGradient(
-                                    colors: dark
-                                        ? [Color.white.opacity(0.08), Color.clear, Color.black.opacity(0.14)]
-                                        : [Color.white.opacity(0.55), Color.clear, Color.black.opacity(0.03)],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
-                            )
-                    }
+        func studioBackdrop(dark: Bool) -> some View {
+            ZStack {
+                LinearGradient(
+                    colors: dark
+                        ? [Color(red: 0.05, green: 0.06, blue: 0.09), Color(red: 0.10, green: 0.11, blue: 0.15)]
+                        : [Color(red: 0.84, green: 0.87, blue: 0.92), Color(red: 0.92, green: 0.93, blue: 0.96)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
                 )
-                .clipShape(RoundedRectangle(cornerRadius: SpotlightGlassPanel.cornerRadius, style: .continuous))
-                .shadow(color: .black.opacity(dark ? 0.45 : 0.18), radius: 26, y: 14)
-                .padding(40)
-                .background(
-                    ZStack {
+                RadialGradient(
+                    colors: dark
+                        ? [Color.white.opacity(0.08), Color.clear]
+                        : [Color.white.opacity(0.65), Color.clear],
+                    center: .top,
+                    startRadius: 10,
+                    endRadius: 380
+                )
+            }
+        }
+
+        func glassSurface(cornerRadius: CGFloat, dark: Bool) -> some View {
+            ZStack {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(
+                        dark
+                            ? Color(red: 0.12, green: 0.125, blue: 0.145, opacity: 0.92)
+                            : Color(red: 0.985, green: 0.988, blue: 0.995, opacity: 0.94)
+                    )
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(
                         LinearGradient(
                             colors: dark
-                                ? [Color(red: 0.06, green: 0.07, blue: 0.10), Color(red: 0.11, green: 0.12, blue: 0.16)]
-                                : [Color(red: 0.87, green: 0.89, blue: 0.93), Color(red: 0.93, green: 0.93, blue: 0.96)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
+                                ? [Color.white.opacity(0.09), Color.clear, Color.black.opacity(0.16)]
+                                : [Color.white.opacity(0.75), Color.clear, Color.black.opacity(0.03)],
+                            startPoint: .top,
+                            endPoint: .bottom
                         )
-                        RadialGradient(
-                            colors: dark
-                                ? [Color.white.opacity(0.08), Color.clear]
-                                : [Color(red: 0.25, green: 0.45, blue: 0.85, opacity: 0.10), Color.clear],
-                            center: .topTrailing,
-                            startRadius: 10,
-                            endRadius: 340
-                        )
-                    }
-                )
+                    )
+            }
+        }
+
+        func writeRendered<V: View>(_ view: V, name: String, dark: Bool) {
+            let wrapped = view
+                .padding(44)
+                .background(studioBackdrop(dark: dark))
                 .environment(\.colorScheme, dark ? .dark : .light)
                 .environment(\.controlActiveState, .key)
 
-            let renderer = ImageRenderer(content: content)
+            let renderer = ImageRenderer(content: wrapped)
             renderer.scale = 2.0
             if let cgImage = renderer.cgImage {
                 let rep = NSBitmapImageRep(cgImage: cgImage)
@@ -839,113 +833,98 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
+        func writePickerSnapshot(name: String, dark: Bool, isPortal: Bool = false) {
+            let radius = isPortal ? SpotlightGlassPanel.portalCornerRadius : SpotlightGlassPanel.cornerRadius
+            let content = PickerRootView(
+                controller: pickerController,
+                showFallbackBorder: true,
+                useStaticPreviewHeader: true,
+                onMeasuredHeightChange: { _ in }
+            )
+            .background(glassSurface(cornerRadius: radius, dark: dark))
+            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .shadow(color: .black.opacity(dark ? 0.50 : 0.18), radius: 26, y: 14)
+
+            writeRendered(content, name: name, dark: dark)
+        }
+
         // 1. Main browsers picker (Dark & Light)
         pickerController.present(url: sampleURL)
-        pickerController.setStaticSnapshotReady(withWarp: false)
-        writeSnapshot(name: "picker-browsers-dark.png", dark: true)
-        writeSnapshot(name: "picker-browsers-light.png", dark: false)
+        pickerController.setStaticSnapshotReady()
+        writePickerSnapshot(name: "picker-browsers-dark.png", dark: true)
+        writePickerSnapshot(name: "picker-browsers-light.png", dark: false)
 
-        // 1b. Active-tab handoff strip + Launch Warp mid-flight snapshot
+        // 1b. Active-tab handoff picker
+        let chromeIdx = pickerController.state.browsers.firstIndex(where: \.supportsProfiles) ?? 0
         pickerController.present(
             url: sampleURL,
             source: LinkSourceContext(bundleIdentifier: "com.apple.Safari", appName: "Safari", origin: .activeBrowserTab),
-            preselectedBrowserIndex: min(1, max(0, pickerController.state.browsers.count - 1))
+            preselectedBrowserIndex: chromeIdx
         )
-        pickerController.setStaticSnapshotReady(withWarp: false)
-        writeSnapshot(name: "picker-tab-handoff-dark.png", dark: true)
+        pickerController.setStaticSnapshotReady()
+        writePickerSnapshot(name: "picker-tab-handoff-dark.png", dark: true)
 
-        pickerController.setStaticWarpSnapshotState(browserIndex: min(1, max(0, pickerController.state.browsers.count - 1)))
-        writeSnapshot(name: "picker-launch-warp-dark.png", dark: true)
-        pickerController.cancelLaunchWarp()
+        // 1c. Sculpted Launch Departure Portal Capsule (Dark & Light)
+        let workProfile = pickerController.state.browsers.indices.contains(chromeIdx)
+            ? pickerController.resolveProfile(directoryName: "Profile 1", for: pickerController.state.browsers[chromeIdx])
+            : nil
+        pickerController.setStaticSnapshotReady(portalBrowserIndex: chromeIdx, portalProfile: workProfile)
+        writePickerSnapshot(name: "picker-launch-portal-dark.png", dark: true, isPortal: true)
+        writePickerSnapshot(name: "picker-launch-portal-light.png", dark: false, isPortal: true)
+        pickerController.cancelLaunchPortal()
 
-        // 1c. Auto-Route Liquid Glass Warp HUD (Dark & Light)
+        // 1d. Dynamic Island Auto-Route Capsule HUD (Dark & Light)
         if let chrome = pickerController.state.browsers.first(where: \.supportsProfiles) ?? pickerController.state.browsers.first {
-            let workProfile = pickerController.resolveProfile(directoryName: "Profile 1", for: chrome)
-            let accent = pickerController.accentColor(for: chrome, profile: workProfile)
+            let resolvedProfile = pickerController.resolveProfile(directoryName: "Profile 1", for: chrome)
+            let targetLabel = resolvedProfile.map { "\(chrome.name) · \($0.displayName)" } ?? chrome.name
             let hudState = WarpHUDState()
             hudState.payload = WarpHUDPayload(
                 url: sampleURL,
                 browser: chrome,
                 browserIcon: pickerController.icon(for: chrome),
-                profile: workProfile,
-                profileDirectoryFallback: workProfile?.directoryName ?? "Work",
-                subtitle: "Kept in \(chrome.name) · \(workProfile?.displayName ?? "Work")",
-                accentColor: accent,
+                profile: resolvedProfile,
+                profileDirectoryFallback: resolvedProfile?.directoryName ?? "Work",
+                targetLabel: targetLabel,
+                contextLabel: "Kept in browser",
                 isPreview: true
             )
-            hudState.markShift = 1.08
-            hudState.trackGlow = 0.92
-            hudState.beamProgress = 0.78
-            hudState.sheenPhase = 0.52
-            hudState.iconBloom = 1.04
+            hudState.isExpanded = true
+            hudState.contentOpacity = 1.0
+            hudState.contentBlur = 0.0
+            hudState.markShift = 1.0
+            hudState.rimAngle = 140
+            hudState.rimOpacity = 0.72
 
             for (name, dark) in [("warp-hud-dark.png", true), ("warp-hud-light.png", false)] {
-                let hudContent = BregdaWarpHUDView(
+                let hudView = BregdaWarpHUDView(
                     state: hudState,
                     showFallbackBorder: true,
                     onHoverChange: { _ in },
                     onSwitch: {}
                 )
-                .background(
-                    ZStack {
-                        RoundedRectangle(cornerRadius: BregdaWarpHUDPanel.cornerRadius, style: .continuous)
-                            .fill(
-                                dark
-                                    ? Color(red: 0.11, green: 0.12, blue: 0.15, opacity: 0.88)
-                                    : Color(red: 0.97, green: 0.975, blue: 0.99, opacity: 0.90)
-                            )
-                        RoundedRectangle(cornerRadius: BregdaWarpHUDPanel.cornerRadius, style: .continuous)
-                            .fill(
-                                LinearGradient(
-                                    colors: dark
-                                        ? [Color.white.opacity(0.09), Color.clear, Color.black.opacity(0.14)]
-                                        : [Color.white.opacity(0.55), Color.clear, Color.black.opacity(0.03)],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
-                            )
-                    }
-                )
-                .clipShape(RoundedRectangle(cornerRadius: BregdaWarpHUDPanel.cornerRadius, style: .continuous))
-                .shadow(color: .black.opacity(dark ? 0.45 : 0.18), radius: 26, y: 14)
-                .padding(40)
-                .background(
-                    LinearGradient(
-                        colors: dark
-                            ? [Color(red: 0.06, green: 0.07, blue: 0.10), Color(red: 0.11, green: 0.12, blue: 0.16)]
-                            : [Color(red: 0.87, green: 0.89, blue: 0.93), Color(red: 0.93, green: 0.93, blue: 0.96)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-                .environment(\.colorScheme, dark ? .dark : .light)
-                .environment(\.controlActiveState, .key)
+                .frame(width: BregdaWarpHUDPanel.expandedWidth, height: BregdaWarpHUDPanel.hudHeight)
+                .background(glassSurface(cornerRadius: BregdaWarpHUDPanel.cornerRadius, dark: dark))
+                .clipShape(Capsule())
+                .shadow(color: .black.opacity(dark ? 0.50 : 0.16), radius: 22, y: 12)
 
-                let renderer = ImageRenderer(content: hudContent)
-                renderer.scale = 2.0
-                if let cgImage = renderer.cgImage {
-                    let rep = NSBitmapImageRep(cgImage: cgImage)
-                    if let png = rep.representation(using: .png, properties: [:]) {
-                        try? png.write(to: dir.appendingPathComponent(name))
-                    }
-                }
+                writeRendered(hudView, name: name, dark: dark)
             }
         }
 
         // 2. Chrome Profiles drawer (⌘⇧2 -> ↓)
         pickerController.present(url: sampleURL)
-        pickerController.setStaticSnapshotReady(withWarp: false)
+        pickerController.setStaticSnapshotReady()
         if let chromeIdx = pickerController.state.browsers.firstIndex(where: \.supportsProfiles) {
             pickerController.send(.openBrowserProfiles(slot: chromeIdx + 1))
             pickerController.send(.moveDown)
-            writeSnapshot(name: "picker-profiles-dark.png", dark: true)
+            writePickerSnapshot(name: "picker-profiles-dark.png", dark: true)
 
             // 3. Permission required state (real macOS EPERM fallback)
             let chrome = pickerController.state.browsers[chromeIdx]
             let expected = profileRepository.expectedDirectoryURL(for: chrome)
                 ?? URL(fileURLWithPath: "/Users/me/Library/Application Support/Google/Chrome")
             pickerController.send(.profilesLoaded(browserID: chrome.id, state: .permissionRequired(expectedDirectoryURL: expected)))
-            writeSnapshot(name: "picker-permission-dark.png", dark: true)
+            writePickerSnapshot(name: "picker-permission-dark.png", dark: true)
         }
     }
 }

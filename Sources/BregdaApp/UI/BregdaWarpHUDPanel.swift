@@ -8,8 +8,8 @@ public struct WarpHUDPayload {
     public let browserIcon: NSImage
     public let profile: BrowserProfile?
     public let profileDirectoryFallback: String?
-    public let subtitle: String
-    public let accentColor: Color
+    public let targetLabel: String
+    public let contextLabel: String
     public let isPreview: Bool
 
     public init(
@@ -18,8 +18,8 @@ public struct WarpHUDPayload {
         browserIcon: NSImage,
         profile: BrowserProfile? = nil,
         profileDirectoryFallback: String? = nil,
-        subtitle: String,
-        accentColor: Color,
+        targetLabel: String,
+        contextLabel: String,
         isPreview: Bool = false
     ) {
         self.url = url
@@ -27,8 +27,8 @@ public struct WarpHUDPayload {
         self.browserIcon = browserIcon
         self.profile = profile
         self.profileDirectoryFallback = profileDirectoryFallback
-        self.subtitle = subtitle
-        self.accentColor = accentColor
+        self.targetLabel = targetLabel
+        self.contextLabel = contextLabel
         self.isPreview = isPreview
     }
 }
@@ -37,34 +37,36 @@ public struct WarpHUDPayload {
 @Observable
 final class WarpHUDState {
     var payload: WarpHUDPayload?
-    var appearanceToken: Int = 0
+    var isExpanded: Bool = false
+    var contentOpacity: Double = 0.0
+    var contentBlur: CGFloat = 4.0
     var markShift: CGFloat = 0.0
-    var trackGlow: Double = 0.0
-    var beamProgress: CGFloat = 0.0
-    var sheenPhase: CGFloat = -0.8
-    var iconBloom: CGFloat = 0.84
+    var rimAngle: Double = -40
+    var rimOpacity: Double = 0.0
     var isHovering: Bool = false
     var isExiting: Bool = false
 }
 
-/// Floating, non-activating Liquid Glass "Shifted Slip" Warp Pill displayed when Bregda
-/// auto-routes a link. Hovering pauses dismissal; clicking "Switch" opens the full picker.
+/// Sculpted, Dynamic-Island-inspired monochrome Liquid Glass capsule for auto-routed links.
+/// Unfurls fluidly from a compact Bregda mark seed (`62 × 48`) into a crisp pill (`364 × 48`),
+/// pauses on hover, offers a one-click `Switch` escape hatch, and tucks smoothly back into the top edge.
 @MainActor
 public final class BregdaWarpHUDPanel: NSPanel {
-    public static let hudWidth: CGFloat = 474
-    public static let hudHeight: CGFloat = 76
+    public static let collapsedWidth: CGFloat = 62
+    public static let expandedWidth: CGFloat = 368
+    public static let hudHeight: CGFloat = 48
     public static let cornerRadius: CGFloat = 24
 
     private let hudState = WarpHUDState()
     private var hostingView: NSHostingView<BregdaWarpHUDView>?
     private var dismissTask: Task<Void, Never>?
-    private var motionTask: Task<Void, Never>?
+    private var sequenceTask: Task<Void, Never>?
     private var onSwitchHandler: (() -> Void)?
     private var currentProfile: EffectiveMotionProfile = .expressive
 
     public init() {
         super.init(
-            contentRect: NSRect(x: 0, y: 0, width: Self.hudWidth, height: Self.hudHeight),
+            contentRect: NSRect(x: 0, y: 0, width: Self.expandedWidth, height: Self.hudHeight),
             styleMask: [.borderless, .nonactivatingPanel, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -84,7 +86,7 @@ public final class BregdaWarpHUDPanel: NSPanel {
         onSwitch: @escaping () -> Void
     ) {
         dismissTask?.cancel()
-        motionTask?.cancel()
+        sequenceTask?.cancel()
 
         self.currentProfile = motion
         self.onSwitchHandler = onSwitch
@@ -93,17 +95,17 @@ public final class BregdaWarpHUDPanel: NSPanel {
         hudState.payload = payload
         hudState.isHovering = false
         hudState.isExiting = false
-        hudState.appearanceToken &+= 1
 
-        let targetFrame = computeTargetFrame()
+        let expandedFrame = computeFrame(width: Self.expandedWidth, extraLiftY: 0)
 
         if staticForCapture || !motion.isEnabled {
-            hudState.markShift = 1.05
-            hudState.trackGlow = 0.85
-            hudState.beamProgress = 0.76
-            hudState.sheenPhase = 0.52
-            hudState.iconBloom = 1.0
-            setFrame(targetFrame, display: true)
+            hudState.isExpanded = true
+            hudState.contentOpacity = 1.0
+            hudState.contentBlur = 0.0
+            hudState.markShift = 1.0
+            hudState.rimAngle = 140
+            hudState.rimOpacity = 0.72
+            setFrame(expandedFrame, display: true)
             alphaValue = 1.0
             orderFrontRegardless()
             if !staticForCapture {
@@ -112,55 +114,64 @@ public final class BregdaWarpHUDPanel: NSPanel {
             return
         }
 
+        // Phase 1: Seed pill right below the menu bar (compact 62x48 monochrome Bregda mark)
+        hudState.isExpanded = false
+        hudState.contentOpacity = 0.0
+        hudState.contentBlur = 5.0
         hudState.markShift = 0.0
-        hudState.trackGlow = 0.12
-        hudState.beamProgress = 0.0
-        hudState.sheenPhase = -0.75
-        hudState.iconBloom = 0.78
+        hudState.rimAngle = -60
+        hudState.rimOpacity = 0.0
 
-        var startFrame = targetFrame
-        startFrame.origin.x += motion.hudSlideInX
-        setFrame(startFrame, display: true)
+        let seedStartFrame = computeFrame(width: Self.collapsedWidth, extraLiftY: motion.hudDropY)
+        let seedRestFrame = computeFrame(width: Self.collapsedWidth, extraLiftY: 0)
+
+        setFrame(seedStartFrame, display: true)
         alphaValue = 0.0
         orderFrontRegardless()
 
+        // Smooth drop-in of seed pill
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = motion.hudEnterDuration
+            context.duration = 0.14
             context.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1.0, 0.3, 1.0)
-            animator().setFrame(targetFrame, display: true)
+            animator().setFrame(seedRestFrame, display: true)
             animator().alphaValue = 1.0
         }
 
-        motionTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            try? await Task.sleep(for: .milliseconds(45))
-            guard !Task.isCancelled else { return }
+        // Phase 2: Dynamic Island horizontal unfurl into full 368x48 capsule
+        sequenceTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(95))
+            guard !Task.isCancelled, let self else { return }
 
-            withAnimation(.spring(response: 0.56, dampingFraction: 0.74)) {
-                self.hudState.markShift = 1.12
-                self.hudState.trackGlow = 1.0
-                self.hudState.iconBloom = 1.06
-            }
-            withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.78)) {
-                self.hudState.beamProgress = 1.0
-                self.hudState.sheenPhase = 1.45
-            }
+            self.hudState.isExpanded = true
+            NSAnimationContext.runAnimationGroup({ context in
+                context.duration = motion.hudUnfurlDuration
+                context.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1.0, 0.3, 1.0)
+                self.animator().setFrame(expandedFrame, display: true)
+            }, completionHandler: nil)
 
-            try? await Task.sleep(for: .milliseconds(420))
-            guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.32)) {
-                self.hudState.iconBloom = 1.0
+            withAnimation(.timingCurve(0.16, 1.0, 0.3, 1.0, duration: motion.hudUnfurlDuration)) {
+                self.hudState.contentOpacity = 1.0
+                self.hudState.contentBlur = 0.0
                 self.hudState.markShift = 1.0
-                self.hudState.trackGlow = 0.65
+            }
+
+            self.hudState.rimOpacity = 0.85
+            withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.72)) {
+                self.hudState.rimAngle = 260
+            }
+            try? await Task.sleep(for: .milliseconds(560))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.35)) {
+                self.hudState.rimOpacity = 0.0
             }
         }
 
-        scheduleAutoDismiss(after: motion.hudEnterDuration + motion.hudHoldDuration)
+        scheduleAutoDismiss(after: 0.14 + motion.hudUnfurlDuration + motion.hudHoldDuration)
     }
 
     public func dismissImmediately() {
         dismissTask?.cancel()
-        motionTask?.cancel()
+        sequenceTask?.cancel()
         hudState.isExiting = false
         orderOut(nil)
     }
@@ -181,7 +192,7 @@ public final class BregdaWarpHUDPanel: NSPanel {
         if hovering {
             dismissTask?.cancel()
         } else if !hudState.isExiting {
-            scheduleAutoDismiss(after: 0.55)
+            scheduleAutoDismiss(after: 0.65)
         }
     }
 
@@ -197,30 +208,33 @@ public final class BregdaWarpHUDPanel: NSPanel {
         ignoresMouseEvents = true
 
         let motion = currentProfile
-        guard motion.isEnabled, motion.hudExitDuration > 0 else {
+        guard motion.isEnabled, motion.hudTuckDuration > 0 else {
             orderOut(nil)
             hudState.isExiting = false
             return
         }
 
-        withAnimation(.easeIn(duration: motion.hudExitDuration * 0.85)) {
-            hudState.markShift = 1.45
-            hudState.trackGlow = 0.0
+        // Fold back smoothly into the compact Bregda seed pill and tuck up toward the menu bar
+        withAnimation(.easeIn(duration: motion.hudTuckDuration * 0.55)) {
+            hudState.contentOpacity = 0.0
+            hudState.contentBlur = 4.0
+            hudState.markShift = 0.0
+            hudState.rimOpacity = 0.0
         }
 
-        var exitFrame = frame
-        exitFrame.origin.x += motion.hudSlideOutX
+        let foldFrame = computeFrame(width: Self.collapsedWidth, extraLiftY: motion.hudDropY)
 
         NSAnimationContext.runAnimationGroup({ context in
-            context.duration = motion.hudExitDuration
+            context.duration = motion.hudTuckDuration
             context.timingFunction = CAMediaTimingFunction(controlPoints: 0.4, 0.0, 0.2, 1.0)
-            animator().setFrame(exitFrame, display: true)
+            animator().setFrame(foldFrame, display: true)
             animator().alphaValue = 0.0
         }, completionHandler: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, self.hudState.isExiting else { return }
                 self.orderOut(nil)
                 self.hudState.isExiting = false
+                self.hudState.isExpanded = false
                 self.ignoresMouseEvents = false
             }
         })
@@ -261,7 +275,7 @@ public final class BregdaWarpHUDPanel: NSPanel {
         host.sizingOptions = []
         host.translatesAutoresizingMaskIntoConstraints = true
         host.autoresizingMask = [.width, .height]
-        host.frame = NSRect(x: 0, y: 0, width: Self.hudWidth, height: Self.hudHeight)
+        host.frame = NSRect(x: 0, y: 0, width: Self.expandedWidth, height: Self.hudHeight)
         self.hostingView = host
 
         if let glassClass {
@@ -288,24 +302,25 @@ public final class BregdaWarpHUDPanel: NSPanel {
         }
     }
 
-    private func computeTargetFrame() -> NSRect {
+    private func computeFrame(width: CGFloat, extraLiftY: CGFloat) -> NSRect {
         let mouseLocation = NSEvent.mouseLocation
         let screen = NSScreen.screens.first(where: { NSMouseInRect(mouseLocation, $0.frame, false) })
             ?? NSScreen.main
             ?? NSScreen.screens.first
 
         guard let visible = screen?.visibleFrame else {
-            return NSRect(x: 200, y: 600, width: Self.hudWidth, height: Self.hudHeight)
+            return NSRect(x: 300, y: 760 + extraLiftY, width: width, height: Self.hudHeight)
         }
 
-        let x = round(visible.midX - Self.hudWidth / 2)
-        let topY = visible.maxY - min(112, visible.height * 0.11)
-        let y = round(max(visible.minY + 32, topY - Self.hudHeight))
-        return NSRect(x: x, y: y, width: Self.hudWidth, height: Self.hudHeight)
+        let x = round(visible.midX - width / 2)
+        // Perched cleanly right below the menu bar like Dynamic Island
+        let topY = visible.maxY - 14 + extraLiftY
+        let y = round(topY - Self.hudHeight)
+        return NSRect(x: x, y: y, width: width, height: Self.hudHeight)
     }
 }
 
-// MARK: - SwiftUI Content
+// MARK: - Sculpted Dynamic Island Capsule Content
 
 struct BregdaWarpHUDView: View {
     @Bindable var state: WarpHUDState
@@ -314,202 +329,104 @@ struct BregdaWarpHUDView: View {
     let onSwitch: () -> Void
 
     var body: some View {
-        Group {
-            if let payload = state.payload {
-                let formatted = URLDisplayFormatter.format(payload.url)
-                let hostText = formatted.displayHost.isEmpty ? payload.url.absoluteString : formatted.displayHost
-                let accent = payload.accentColor
-
-                HStack(spacing: 14) {
-                    // Left: Animated Bregda Shifted-B Mark + Source / Domain info
-                    HStack(spacing: 11) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                .fill(accent.opacity(0.14 + 0.10 * state.trackGlow))
-                                .frame(width: 36, height: 36)
-                            BregdaMarkView(
-                                shiftProgress: state.markShift,
-                                accentColor: accent,
-                                trackGlow: state.trackGlow
-                            )
-                            .frame(width: 22, height: 22)
-                        }
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(hostText)
-                                .font(.system(size: 13.5, weight: .semibold))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-
-                            Text(payload.subtitle)
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                        .frame(minWidth: 118, maxWidth: 175, alignment: .leading)
-                    }
-
-                    // Center: Flowing Bregda Slip-Track Beam
-                    WarpTrackBeam(accent: accent, progress: state.beamProgress)
-                        .frame(width: 72, height: 18)
-
-                    // Right: Target Browser (+ optional Profile badge) & Switch intercept button
-                    HStack(spacing: 10) {
-                        ZStack(alignment: .bottomTrailing) {
-                            Circle()
-                                .fill(accent.opacity(0.24 * state.trackGlow))
-                                .frame(width: 42, height: 42)
-                                .blur(radius: 7)
-                                .scaleEffect(state.iconBloom)
-
-                            Image(nsImage: payload.browserIcon)
-                                .resizable()
-                                .interpolation(.high)
-                                .frame(width: 34, height: 34)
-                                .scaleEffect(state.iconBloom)
-                                .shadow(color: accent.opacity(0.32), radius: 6, y: 2)
-
-                            if let badgeLabel = profileBadgeInitial(for: payload) {
-                                Text(badgeLabel)
-                                    .font(.system(size: 8.5, weight: .bold, design: .rounded))
-                                    .foregroundStyle(.white)
-                                    .frame(width: 15, height: 15)
-                                    .background(Circle().fill(accent))
-                                    .overlay(Circle().strokeBorder(Color.white.opacity(0.75), lineWidth: 1))
-                                    .offset(x: 3, y: 2)
-                            }
-                        }
-
-                        Button(action: onSwitch) {
-                            HStack(spacing: 4) {
-                                Text("Switch")
-                                    .font(.system(size: 11.5, weight: .semibold))
-                                Image(systemName: "arrow.triangle.branch")
-                                    .font(.system(size: 9.5, weight: .semibold))
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(
-                                Capsule()
-                                    .fill(state.isHovering ? accent.opacity(0.24) : Color.primary.opacity(0.08))
-                            )
-                            .overlay(
-                                Capsule()
-                                    .strokeBorder(
-                                        state.isHovering ? accent.opacity(0.55) : Color.primary.opacity(0.14),
-                                        lineWidth: 0.75
-                                    )
-                            )
-                            .foregroundStyle(state.isHovering ? Color.primary : Color.secondary)
-                        }
-                        .buttonStyle(.plain)
-                        .help("Open Bregda Picker to choose another browser or profile")
-                    }
-                }
-                .padding(.horizontal, 16)
-                .frame(width: BregdaWarpHUDPanel.hudWidth, height: BregdaWarpHUDPanel.hudHeight)
-                .background(
-                    LinearGradient(
-                        colors: [
-                            accent.opacity(0.04),
-                            accent.opacity(0.11 * state.trackGlow),
-                        ],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                )
-                .overlay(
-                    LiquidGlassSheenOverlay(
-                        phase: state.sheenPhase,
-                        tint: accent,
-                        intensity: 0.28,
-                        cornerRadius: BregdaWarpHUDPanel.cornerRadius
-                    )
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: BregdaWarpHUDPanel.cornerRadius, style: .continuous)
-                        .strokeBorder(
-                            LinearGradient(
-                                colors: [
-                                    Color.white.opacity(showFallbackBorder ? 0.30 : 0.16),
-                                    accent.opacity(0.45 * state.trackGlow),
-                                ],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            ),
-                            lineWidth: showFallbackBorder ? 0.9 : 0.75
-                        )
-                        .allowsHitTesting(false)
-                )
-                .contentShape(RoundedRectangle(cornerRadius: BregdaWarpHUDPanel.cornerRadius, style: .continuous))
-                .onHover(perform: onHoverChange)
-                .onTapGesture(perform: onSwitch)
+        ZStack {
+            if state.isExpanded, let payload = state.payload {
+                expandedContent(payload: payload)
+                    .opacity(state.contentOpacity)
+                    .blur(radius: state.contentBlur)
+            } else {
+                // Compact monochrome Bregda seed mark during emergence & tuck
+                BregdaMarkView(shiftProgress: state.markShift)
+                    .frame(width: 19, height: 19)
             }
         }
-    }
-
-    private func profileBadgeInitial(for payload: WarpHUDPayload) -> String? {
-        if let name = payload.profile?.displayName.trimmingCharacters(in: .whitespacesAndNewlines),
-           let first = name.first
-        {
-            return String(first).uppercased()
-        }
-        if let dir = payload.profileDirectoryFallback?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !dir.isEmpty
-        {
-            return String(dir.prefix(1)).uppercased()
-        }
-        return nil
-    }
-}
-
-private struct WarpTrackBeam: View {
-    let accent: Color
-    let progress: CGFloat
-
-    var body: some View {
-        GeometryReader { geo in
-            let w = geo.size.width
-            let h = geo.size.height
-            let clamped = max(0, min(1, progress))
-
-            ZStack(alignment: .leading) {
-                // Recessed capsule groove echoing Bregda's sliding track
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay {
+            if showFallbackBorder {
                 Capsule()
-                    .fill(Color.primary.opacity(0.09))
-                    .frame(height: 6)
-
-                // Luminous progress filament
-                Capsule()
-                    .fill(
+                    .strokeBorder(
                         LinearGradient(
                             colors: [
-                                accent.opacity(0.24),
-                                accent.opacity(0.92),
-                                accent.opacity(0.98),
+                                Color.white.opacity(0.28),
+                                Color.white.opacity(0.08),
+                                Color.black.opacity(0.12),
                             ],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.75
                     )
-                    .frame(width: max(12, w * clamped), height: 6)
-                    .shadow(color: accent.opacity(0.65), radius: 6, x: 2, y: 0)
-
-                // Gliding dual chevron pulse
-                HStack(spacing: -2) {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 8.5, weight: .bold))
-                        .opacity(0.55)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 9.5, weight: .heavy))
-                }
-                .foregroundStyle(Color.white)
-                .shadow(color: accent.opacity(0.95), radius: 3)
-                .shadow(color: Color.black.opacity(0.28), radius: 1.5)
-                .offset(x: max(0, min(w - 14, w * clamped - 12)))
-                .opacity(clamped > 0.05 ? 1 : 0)
+                    .allowsHitTesting(false)
             }
-            .frame(height: h)
         }
+        .overlay {
+            OpticalGlassRimSweep(
+                angleDegrees: state.rimAngle,
+                opacity: state.rimOpacity,
+                cornerRadius: BregdaWarpHUDPanel.cornerRadius
+            )
+        }
+        .clipShape(Capsule())
+        .contentShape(Capsule())
+        .onHover(perform: onHoverChange)
+        .onTapGesture(perform: onSwitch)
+    }
+
+    private func expandedContent(payload: WarpHUDPayload) -> some View {
+        let formatted = URLDisplayFormatter.format(payload.url)
+        let hostText = formatted.displayHost.isEmpty ? payload.url.absoluteString : formatted.displayHost
+
+        return HStack(spacing: 11) {
+            Image(nsImage: payload.browserIcon)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: 28, height: 28)
+                .shadow(color: Color.black.opacity(0.18), radius: 2.5, y: 1)
+
+            VStack(alignment: .leading, spacing: 1.5) {
+                Text(payload.targetLabel)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+
+                HStack(spacing: 5) {
+                    Text(hostText)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+
+                    if !payload.contextLabel.isEmpty {
+                        Text("·")
+                            .font(.system(size: 10.5, weight: .bold))
+                            .foregroundStyle(.tertiary)
+                        Text(payload.contextLabel)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Button(action: onSwitch) {
+                Text("Switch")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(state.isHovering ? .primary : .secondary)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 5.5)
+                    .background(
+                        Capsule()
+                            .fill(Color.primary.opacity(state.isHovering ? 0.16 : 0.085))
+                    )
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(Color.primary.opacity(state.isHovering ? 0.22 : 0.10), lineWidth: 0.5)
+                    )
+            }
+            .buttonStyle(.plain)
+            .help("Open Bregda Picker to choose another browser or profile")
+        }
+        .padding(.leading, 11)
+        .padding(.trailing, 8)
     }
 }

@@ -587,7 +587,7 @@ public struct PreferencesView: View {
     private var tabHeaderBar: some View {
         HStack(spacing: 12) {
             HStack(spacing: 8) {
-                BregdaMarkView(shiftProgress: 1.0, accentColor: .accentColor, trackGlow: 0.45)
+                BregdaMarkView(shiftProgress: 1.0)
                     .frame(width: 20, height: 20)
                 Text("Bregda")
                     .font(.system(size: 14, weight: .semibold))
@@ -1291,28 +1291,22 @@ public struct PreferencesView: View {
     private var motionHeroCard: some View {
         HStack(spacing: 14) {
             ZStack {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [Color.accentColor.opacity(0.24), Color.accentColor.opacity(0.08)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .fill(Color.primary.opacity(0.08))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 13, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75)
                     )
-                    .frame(width: 50, height: 50)
+                    .frame(width: 48, height: 48)
 
-                BregdaMarkView(
-                    shiftProgress: viewModel.heroMarkShift,
-                    accentColor: .accentColor,
-                    trackGlow: viewModel.motionStyle == .off ? 0.1 : 0.9
-                )
-                .frame(width: 30, height: 30)
+                BregdaMarkView(shiftProgress: viewModel.heroMarkShift)
+                    .frame(width: 28, height: 28)
             }
 
             VStack(alignment: .leading, spacing: 3) {
-                Text("Shifted Slip · Bregða Motion")
+                Text("Bregða Portal Morph & Dynamic Capsule")
                     .font(.system(size: 13.5, weight: .semibold))
-                Text("Inspired by Old Norse bregða (“to flash & shift form”). Target browsers always launch on frame 0 with zero delay while Bregda’s glass warp glides effortlessly above.")
+                Text("Target browsers launch immediately on frame 0 while Bregda’s monochrome glass smoothly morphs into a sculpted departure capsule and lifts effortlessly away.")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

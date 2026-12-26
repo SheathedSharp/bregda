@@ -5,16 +5,21 @@ import SwiftUI
 
 @MainActor
 public final class SpotlightGlassPanel: NSPanel {
-    public static let defaultWidth: CGFloat = 456
+    public static let defaultWidth: CGFloat = 448
     public static let cornerRadius: CGFloat = 22
+    public static let portalWidth: CGFloat = 344
+    public static let portalHeight: CGFloat = 66
+    public static let portalCornerRadius: CGFloat = 33
 
     private let controller: PickerController
     private var hostingView: NSHostingView<PickerRootView>?
+    private var glassBackingView: NSView?
+    private var usesNativeLiquidGlass: Bool = false
     private var keyMonitor: Any?
     private var lastReportedHeight: CGFloat = 200
     private var isDismissing: Bool = false
-    private var isWarpingDismiss: Bool = false
-    private var warpDismissTask: Task<Void, Never>?
+    private var isMorphingDismiss: Bool = false
+    private var morphDismissTask: Task<Void, Never>?
 
     public init(controller: PickerController) {
         self.controller = controller
@@ -46,12 +51,13 @@ public final class SpotlightGlassPanel: NSPanel {
     }
 
     public func presentAnimated() {
-        warpDismissTask?.cancel()
-        warpDismissTask = nil
+        morphDismissTask?.cancel()
+        morphDismissTask = nil
         isDismissing = false
-        isWarpingDismiss = false
+        isMorphingDismiss = false
         ignoresMouseEvents = false
         level = .floating
+        applySurfaceCornerRadius(Self.cornerRadius)
         installKeyMonitor()
 
         let motion = controller.effectiveMotionProfile
@@ -87,7 +93,7 @@ public final class SpotlightGlassPanel: NSPanel {
             return
         }
 
-        // Animate window frame & alpha cleanly without ever mutating NSGlassEffectView's layer anchorPoint or transform.
+        // Animate window frame & alpha cleanly without mutating NSGlassEffectView's layer anchorPoint or transform.
         NSAnimationContext.runAnimationGroup { context in
             context.duration = max(0.11, motion.arrivalDuration)
             context.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1.0, 0.3, 1.0)
@@ -96,72 +102,90 @@ public final class SpotlightGlassPanel: NSPanel {
         }
     }
 
-    /// Plays the floating Shifted Slip warp exit above the activating target browser.
-    /// Does not steal clicks or focus from the newly activated browser (`ignoresMouseEvents = true`).
-    public func dismissWithShiftedWarp(motion: EffectiveMotionProfile) {
-        warpDismissTask?.cancel()
+    /// Smoothly morphs the Spotlight glass window into a centered Departure Capsule (`344 × 66`),
+    /// holds for a poised optical beat above the activating browser, then lifts and dissolves away.
+    public func dismissWithPortalMorph(motion: EffectiveMotionProfile) {
+        morphDismissTask?.cancel()
         guard motion.isEnabled, isVisible else {
             dismiss(hideApp: false)
             return
         }
 
-        isWarpingDismiss = true
+        isMorphingDismiss = true
         isDismissing = true
         ignoresMouseEvents = true
         removeKeyMonitor()
         level = .statusBar
 
-        let holdMs = max(30, Int((motion.launchSurgeHold * 1000).rounded()))
-        let exitDuration = max(0.10, motion.launchPanelExitDuration)
-        let glideX = motion.launchPanelGlideX
-        let liftY = motion.launchPanelLiftY
+        let currentFrame = frame
+        let portalFrame = NSRect(
+            x: round(currentFrame.midX - Self.portalWidth / 2),
+            y: round(currentFrame.maxY - Self.portalHeight - 16),
+            width: Self.portalWidth,
+            height: Self.portalHeight
+        )
 
-        warpDismissTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(holdMs))
-            guard !Task.isCancelled, let self, self.isWarpingDismiss else { return }
+        applySurfaceCornerRadius(Self.portalCornerRadius)
 
-            var exitFrame = self.frame
-            exitFrame.origin.x += glideX
-            exitFrame.origin.y += liftY
+        // Beat 1: Sculptural collapse into centered Departure Capsule
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = max(0.12, motion.morphCollapseDuration)
+            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1.0, 0.3, 1.0)
+            animator().setFrame(portalFrame, display: true)
+        }
+
+        let waitBeforeAscentMs = max(80, Int(((motion.morphCollapseDuration + motion.morphPoiseHold) * 1000).rounded()))
+        let ascentDuration = max(0.12, motion.morphAscentDuration)
+        let ascentY = motion.morphAscentY
+
+        morphDismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(waitBeforeAscentMs))
+            guard !Task.isCancelled, let self, self.isMorphingDismiss else { return }
+
+            // Beat 3: Graceful optical ascent & dissolve
+            var exitFrame = portalFrame
+            exitFrame.origin.y += ascentY
 
             NSAnimationContext.runAnimationGroup({ context in
-                context.duration = exitDuration
+                context.duration = ascentDuration
                 context.timingFunction = CAMediaTimingFunction(controlPoints: 0.4, 0.0, 0.2, 1.0)
                 self.animator().setFrame(exitFrame, display: true)
                 self.animator().alphaValue = 0.0
             }, completionHandler: { [weak self] in
                 Task { @MainActor [weak self] in
-                    guard let self, self.isWarpingDismiss else { return }
-                    self.finishWarpDismissCleanup()
+                    guard let self, self.isMorphingDismiss else { return }
+                    self.finishMorphDismissCleanup()
                 }
             })
         }
     }
 
-    private func finishWarpDismissCleanup() {
-        warpDismissTask?.cancel()
-        warpDismissTask = nil
+    private func finishMorphDismissCleanup() {
+        morphDismissTask?.cancel()
+        morphDismissTask = nil
         orderOut(nil)
         alphaValue = 1.0
         level = .floating
         ignoresMouseEvents = false
-        isWarpingDismiss = false
+        isMorphingDismiss = false
         isDismissing = false
-        controller.cancelLaunchWarp()
+        applySurfaceCornerRadius(Self.cornerRadius)
+        controller.cancelLaunchPortal()
     }
 
     public func dismiss(hideApp: Bool) {
-        warpDismissTask?.cancel()
-        warpDismissTask = nil
-        guard !isDismissing || isWarpingDismiss else { return }
+        morphDismissTask?.cancel()
+        morphDismissTask = nil
+        guard !isDismissing || isMorphingDismiss else { return }
         isDismissing = true
-        isWarpingDismiss = false
+        isMorphingDismiss = false
         ignoresMouseEvents = false
         level = .floating
         removeKeyMonitor()
         orderOut(nil)
         alphaValue = 1.0
-        controller.cancelLaunchWarp()
+        applySurfaceCornerRadius(Self.cornerRadius)
+        controller.cancelLaunchPortal()
         if hideApp {
             NSApp.hide(nil)
         }
@@ -169,7 +193,7 @@ public final class SpotlightGlassPanel: NSPanel {
     }
 
     public func updateHeight(_ newHeight: CGFloat, animated: Bool) {
-        guard !isWarpingDismiss else { return }
+        guard !isMorphingDismiss else { return }
         let clamped = clampHeight(newHeight)
         guard abs(clamped - lastReportedHeight) > 0.5 else { return }
         lastReportedHeight = clamped
@@ -182,7 +206,7 @@ public final class SpotlightGlassPanel: NSPanel {
 
         if animated && isVisible {
             NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.20
+                context.duration = 0.18
                 context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.25, 1.0)
                 animator().setFrame(targetFrame, display: true)
             }
@@ -193,7 +217,7 @@ public final class SpotlightGlassPanel: NSPanel {
 
     public override func resignKey() {
         super.resignKey()
-        if !controller.isPermissionPanelOpen && isVisible && !isDismissing && !isWarpingDismiss {
+        if !controller.isPermissionPanelOpen && isVisible && !isDismissing && !isMorphingDismiss {
             dismiss(hideApp: false)
         }
     }
@@ -213,6 +237,15 @@ public final class SpotlightGlassPanel: NSPanel {
             modeDesc = "profiles(\(id),\(loadState))"
         }
         return "mode=\(modeDesc) window=\(frame) contentView.frame=\(cvFrame) contentView.bounds=\(cvBounds) layer.anchor=\(anchor) layer.pos=\(pos) host.frame=\(hostFrame) host.fit=\(hostFit)"
+    }
+
+    private func applySurfaceCornerRadius(_ radius: CGFloat) {
+        guard let backing = glassBackingView else { return }
+        if usesNativeLiquidGlass {
+            backing.setValue(NSNumber(value: Double(radius)), forKey: "cornerRadius")
+        } else {
+            backing.layer?.cornerRadius = radius
+        }
     }
 
     private func clampHeight(_ height: CGFloat) -> CGFloat {
@@ -247,7 +280,7 @@ public final class SpotlightGlassPanel: NSPanel {
 
     private func installRootView() {
         let glassClass = NSClassFromString("NSGlassEffectView") as? NSView.Type
-        let usesNativeLiquidGlass = glassClass != nil
+        usesNativeLiquidGlass = glassClass != nil
 
         let rootView = PickerRootView(
             controller: controller,
@@ -265,16 +298,15 @@ public final class SpotlightGlassPanel: NSPanel {
         self.hostingView = host
 
         if let glassClass {
-            // Instantiate native macOS 26+ NSGlassEffectView dynamically so Bregda compiles cleanly
-            // across macOS 15, macOS 26, and macOS 27 SDKs while using real Liquid Glass at runtime.
             let glass = glassClass.init(frame: host.bounds)
             glass.autoresizingMask = [.width, .height]
             glass.setValue(NSNumber(value: Double(Self.cornerRadius)), forKey: "cornerRadius")
-            glass.setValue(NSNumber(value: 0), forKey: "style") // NSGlassEffectView.Style.regular
+            glass.setValue(NSNumber(value: 0), forKey: "style")
             if glass.responds(to: NSSelectorFromString("setEffectIsInteractive:")) {
                 glass.setValue(NSNumber(value: true), forKey: "effectIsInteractive")
             }
             glass.setValue(host, forKey: "contentView")
+            glassBackingView = glass
             contentView = glass
         } else {
             let visual = NSVisualEffectView(frame: host.bounds)
@@ -286,6 +318,7 @@ public final class SpotlightGlassPanel: NSPanel {
             visual.layer?.masksToBounds = true
             visual.autoresizingMask = [.width, .height]
             visual.addSubview(host)
+            glassBackingView = visual
             contentView = visual
         }
     }
@@ -301,7 +334,6 @@ public final class SpotlightGlassPanel: NSPanel {
         }
 
         let x = visible.midX - Self.defaultWidth / 2
-        // Anchor top edge near Spotlight's ergonomic upper-third sweet spot (~24% from top)
         let topY = visible.maxY - visible.height * 0.24
         let y = max(visible.minY + 24, topY - height)
         return NSRect(x: round(x), y: round(y), width: Self.defaultWidth, height: height)
@@ -310,7 +342,7 @@ public final class SpotlightGlassPanel: NSPanel {
     private func installKeyMonitor() {
         removeKeyMonitor()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, self.isVisible, self.isKeyWindow, !self.isWarpingDismiss else {
+            guard let self, self.isVisible, self.isKeyWindow, !self.isMorphingDismiss else {
                 return event
             }
             if self.handleKeyEvent(event) {
@@ -328,7 +360,7 @@ public final class SpotlightGlassPanel: NSPanel {
     }
 
     private func handleKeyEvent(_ event: NSEvent) -> Bool {
-        guard !controller.isPermissionPanelOpen, !isWarpingDismiss else { return false }
+        guard !controller.isPermissionPanelOpen, !isMorphingDismiss else { return false }
         let firstResponder = firstResponder
         let isEditingURL = controller.state.isEditingURL || (firstResponder is NSTextView)
         guard let command = KeyEventTranslator.translate(

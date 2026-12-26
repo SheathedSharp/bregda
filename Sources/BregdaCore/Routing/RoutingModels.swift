@@ -184,11 +184,11 @@ public enum MotionStyle: String, CaseIterable, Codable, Sendable, Equatable {
     public var summary: String {
         switch self {
         case .expressive:
-            return "Full Shifted Slip choreography — bold track glide, luminous specular wave, and floating warp exit."
+            return "Full Portal Morph & Dynamic Capsule — Spotlight folds into a sculpted departure pill and lifts effortlessly away."
         case .subtle:
-            return "Short, restrained transitions with minimal travel distance."
+            return "Shorter, tighter transitions with minimal travel distance."
         case .off:
-            return "Instant cuts with no launch or HUD transitions."
+            return "Instant cuts with no morph or HUD transitions."
         }
     }
 }

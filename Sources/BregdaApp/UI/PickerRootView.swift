@@ -27,14 +27,6 @@ public struct PickerRootView: View {
         controller.effectiveMotionProfile
     }
 
-    private var warpProgress: CGFloat {
-        controller.warpProgress
-    }
-
-    private var arrivalRevealed: Bool {
-        controller.arrivalRevealed
-    }
-
     private var formatted: FormattedURL? {
         controller.state.formattedURL
     }
@@ -44,32 +36,111 @@ public struct PickerRootView: View {
         return controller.state.useCleanedURL ? formatted.cleanDisplayPath : formatted.displayPath
     }
 
-    private var isLaunchingWarp: Bool {
-        controller.launchWarp != nil
-    }
-
-    private var activeAccent: Color {
-        controller.currentSelectionAccent
-    }
-
     public var body: some View {
-        VStack(spacing: 0) {
+        Group {
+            if let portal = controller.launchPortal {
+                departurePortalCapsule(portal: portal)
+            } else {
+                pickerContentBody
+            }
+        }
+        .onAppear {
+            if useStaticPreviewHeader {
+                controller.arrivalSettled = true
+            } else {
+                controller.runArrivalAnimation()
+            }
+        }
+        .onChange(of: controller.presentationSequence) { _, _ in
+            if useStaticPreviewHeader {
+                controller.arrivalSettled = true
+            } else {
+                controller.runArrivalAnimation()
+            }
+        }
+    }
+
+    // MARK: - Sculpted Monochrome Launch Departure Capsule
+
+    private func departurePortalCapsule(portal: LaunchPortalState) -> some View {
+        HStack(spacing: 14) {
+            Image(nsImage: controller.icon(for: portal.browser))
+                .resizable()
+                .interpolation(.high)
+                .frame(width: 34, height: 34)
+                .shadow(color: Color.black.opacity(0.20), radius: 3, y: 1.5)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(portal.displayTitle)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+
+                if !portal.displayHost.isEmpty {
+                    Text(portal.displayHost)
+                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            BregdaMarkView(shiftProgress: controller.portalMarkShift)
+                .frame(width: 20, height: 20)
+                .padding(.trailing, 4)
+        }
+        .padding(.horizontal, 18)
+        .frame(width: SpotlightGlassPanel.portalWidth, height: SpotlightGlassPanel.portalHeight)
+        .scaleEffect(controller.portalContentScale)
+        .blur(radius: controller.portalContentBlur)
+        .opacity(controller.portalContentOpacity)
+        .overlay {
+            if showFallbackBorder {
+                Capsule()
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(0.28),
+                                Color.white.opacity(0.08),
+                                Color.black.opacity(0.12),
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.75
+                    )
+                    .allowsHitTesting(false)
+            }
+        }
+        .overlay {
+            OpticalGlassRimSweep(
+                angleDegrees: controller.portalRimAngle,
+                opacity: controller.portalRimOpacity,
+                cornerRadius: SpotlightGlassPanel.portalCornerRadius
+            )
+        }
+        .clipShape(Capsule())
+    }
+
+    // MARK: - Main Picker Body (Pure Monochrome Spotlight Glass)
+
+    private var pickerContentBody: some View {
+        let settled = useStaticPreviewHeader || !motion.isEnabled || controller.arrivalSettled
+
+        return VStack(spacing: 0) {
             urlHeaderBar
-                .opacity(isLaunchingWarp ? max(0.25, 1.0 - warpProgress * 0.72) : 1.0)
-                .offset(x: isLaunchingWarp ? -10 * warpProgress : 0)
 
             if let sourceBadge = visibleSourceBadge {
                 sourceContextStrip(badge: sourceBadge)
-                    .opacity(isLaunchingWarp ? max(0.0, 1.0 - warpProgress * 1.4) : 1.0)
             }
 
-            luminousDivider
+            hairlineDivider
 
             Group {
                 switch controller.state.mode {
                 case .browsers:
                     browsersList
-                        .transition(chamberTransition(isProfiles: false))
+                        .transition(spatialTransition(isProfiles: false))
 
                 case let .profiles(browserID, loadState, filterQuery):
                     profilesSection(
@@ -77,77 +148,39 @@ public struct PickerRootView: View {
                         loadState: loadState,
                         filterQuery: filterQuery
                     )
-                    .transition(chamberTransition(isProfiles: true))
+                    .transition(spatialTransition(isProfiles: true))
                 }
             }
             .animation(
-                motion.isEnabled
-                    ? .spring(response: 0.40, dampingFraction: 0.80)
-                    : nil,
+                motion.isEnabled ? .spring(response: 0.34, dampingFraction: 0.85) : nil,
                 value: modeIdentity
             )
 
             hairlineDivider
 
             footerBar
-                .opacity(isLaunchingWarp ? max(0.18, 1.0 - warpProgress * 0.85) : 1.0)
         }
         .frame(width: SpotlightGlassPanel.defaultWidth)
         .fixedSize(horizontal: false, vertical: true)
-        .background(ambientAuraBackground)
+        .scaleEffect(settled ? 1.0 : motion.arrivalScale)
+        .blur(radius: settled ? 0.0 : motion.arrivalBlur)
         .overlay {
-            if motion.isEnabled {
-                LiquidGlassSheenOverlay(
-                    phase: controller.sheenPhase,
-                    tint: controller.sheenTint,
-                    intensity: controller.sheenIntensity,
-                    cornerRadius: SpotlightGlassPanel.cornerRadius
-                )
+            if showFallbackBorder {
+                RoundedRectangle(cornerRadius: SpotlightGlassPanel.cornerRadius, style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(0.26),
+                                Color.white.opacity(0.07),
+                                Color.black.opacity(0.12),
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.75
+                    )
+                    .allowsHitTesting(false)
             }
-        }
-        .overlay {
-            RoundedRectangle(cornerRadius: SpotlightGlassPanel.cornerRadius, style: .continuous)
-                .strokeBorder(
-                    LinearGradient(
-                        colors: [
-                            activeAccent.opacity(isLaunchingWarp ? 0.55 * warpProgress : (showFallbackBorder ? 0.24 : 0.14)),
-                            Color.white.opacity(showFallbackBorder ? 0.24 : 0.08),
-                            Color.black.opacity(showFallbackBorder ? 0.12 : 0.0),
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: showFallbackBorder ? 0.9 : 0.65
-                )
-                .allowsHitTesting(false)
-        }
-        .clipShape(RoundedRectangle(cornerRadius: SpotlightGlassPanel.cornerRadius, style: .continuous))
-        .onAppear {
-            if useStaticPreviewHeader {
-                controller.setStaticSnapshotReady(withWarp: controller.launchWarp != nil)
-            } else {
-                controller.runArrivalAnimation()
-            }
-        }
-        .onChange(of: controller.presentationSequence) { _, _ in
-            if useStaticPreviewHeader {
-                controller.setStaticSnapshotReady(withWarp: controller.launchWarp != nil)
-            } else {
-                controller.runArrivalAnimation()
-            }
-        }
-        .onChange(of: controller.launchWarp?.id) { _, newID in
-            if let warp = controller.launchWarp, newID != nil {
-                if useStaticPreviewHeader {
-                    controller.setStaticSnapshotReady(withWarp: true)
-                } else {
-                    controller.runWarpAnimation(accent: warp.accentColor)
-                }
-            }
-        }
-        .onChange(of: modeIdentity) { _, _ in
-            guard !useStaticPreviewHeader else { return }
-            controller.runDividerShimmer()
         }
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.size.height
@@ -156,34 +189,14 @@ public struct PickerRootView: View {
         }
     }
 
-    private func chamberTransition(isProfiles: Bool) -> AnyTransition {
+    private func spatialTransition(isProfiles: Bool) -> AnyTransition {
         guard motion.isEnabled else { return .identity }
         let shift = motion.chamberShiftX
         let offsetX = isProfiles ? shift : -shift
         return .asymmetric(
-            insertion: .opacity
-                .combined(with: .offset(x: offsetX))
-                .combined(with: .scale(scale: 0.965)),
-            removal: .opacity
-                .combined(with: .offset(x: offsetX * 0.75))
-                .combined(with: .scale(scale: 0.97))
+            insertion: .opacity.combined(with: .offset(x: offsetX)).combined(with: .scale(scale: 0.975)),
+            removal: .opacity.combined(with: .offset(x: offsetX * 0.75)).combined(with: .scale(scale: 0.975))
         )
-    }
-
-    private var ambientAuraBackground: some View {
-        ZStack {
-            LinearGradient(
-                colors: [
-                    activeAccent.opacity(isLaunchingWarp ? 0.16 * warpProgress : 0.045),
-                    Color.clear,
-                    activeAccent.opacity(isLaunchingWarp ? 0.08 * warpProgress : 0.015),
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            .animation(.easeOut(duration: 0.28), value: activeAccent)
-        }
-        .allowsHitTesting(false)
     }
 
     private var modeIdentity: String {
@@ -202,25 +215,25 @@ public struct PickerRootView: View {
         return controller.sourceContext.displayBadge
     }
 
-    // MARK: - Source Context Strip
+    // MARK: - Subtle Monochrome Source Context Strip
 
     private func sourceContextStrip(badge: String) -> some View {
-        HStack(spacing: 7) {
+        HStack(spacing: 6) {
             Image(systemName: sourceOriginIcon)
-                .font(.system(size: 9.5, weight: .semibold))
-                .foregroundStyle(activeAccent)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(.secondary)
 
             Text(badge)
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.secondary)
 
             if controller.sourceContext.origin == .activeBrowserTab,
                let target = controller.state.activeBrowser
             {
                 Text("·")
-                    .font(.system(size: 11, weight: .bold))
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.tertiary)
-                Text("↵ to open in \(target.name)")
+                Text("↵ Open in \(target.name)")
                     .font(.system(size: 11))
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)
@@ -229,7 +242,6 @@ public struct PickerRootView: View {
             Spacer(minLength: 4)
         }
         .padding(.horizontal, 16)
-        .padding(.top, 0)
         .padding(.bottom, 8)
     }
 
@@ -388,7 +400,7 @@ public struct PickerRootView: View {
             return Color.orange.opacity(0.75)
         }
         if controller.state.isEditingURL {
-            return activeAccent.opacity(0.70)
+            return Color.accentColor.opacity(0.65)
         }
         return Color.clear
     }
@@ -422,7 +434,7 @@ public struct PickerRootView: View {
                     ScrollView(.vertical, showsIndicators: true) {
                         browserRowsStack(browsers: browsers)
                     }
-                    .frame(height: 378)
+                    .frame(height: 370)
                     .onChange(of: controller.state.selectedBrowserIndex, initial: true) { _, newIndex in
                         guard newIndex >= 0, newIndex < count else { return }
                         let anchor: UnitPoint? = newIndex == 0 ? .top : (newIndex == count - 1 ? .bottom : nil)
@@ -436,23 +448,14 @@ public struct PickerRootView: View {
     }
 
     private func browserRowsStack(browsers: [BrowserApp]) -> some View {
-        VStack(spacing: 4) {
+        VStack(spacing: 3) {
             ForEach(Array(browsers.enumerated()), id: \.element.id) { index, browser in
-                let accent = controller.accentColor(for: browser)
-                let isTarget = controller.launchWarp?.browserID == browser.id
-                let isOtherWarping = isLaunchingWarp && !isTarget
-                let isRevealed = useStaticPreviewHeader || !motion.isEnabled || arrivalRevealed
-
                 BrowserRowView(
                     browser: browser,
                     icon: controller.icon(for: browser),
-                    accentColor: accent,
                     slotNumber: index < 9 ? index + 1 : nil,
                     isSelected: controller.state.selectedBrowserIndex == index,
-                    isWarpTarget: isTarget,
-                    isWarpingOther: isOtherWarping,
-                    warpProgress: warpProgress,
-                    motion: motion,
+                    motionEnabled: motion.isEnabled,
                     selectionRailNamespace: browserSelectionRail,
                     profileSummary: controller.profileSummary(for: browser),
                     onSelect: {
@@ -468,19 +471,10 @@ public struct PickerRootView: View {
                     }
                 )
                 .id(browser.id)
-                .offset(x: isRevealed ? 0 : motion.rowArrivalOffsetX)
-                .opacity(isRevealed ? 1 : 0)
-                .animation(
-                    motion.isEnabled && !useStaticPreviewHeader
-                        ? .spring(response: 0.44, dampingFraction: 0.78)
-                            .delay(Double(min(index, 7)) * motion.rowStagger)
-                        : nil,
-                    value: arrivalRevealed
-                )
             }
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 9)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 8)
     }
 
     private var emptyBrowsersState: some View {
@@ -510,7 +504,6 @@ public struct PickerRootView: View {
 
         VStack(spacing: 0) {
             profilesBreadcrumb(browser: browser, filterQuery: filterQuery)
-                .opacity(isLaunchingWarp ? max(0.0, 1.0 - warpProgress * 1.45) : 1.0)
 
             Group {
                 switch loadState {
@@ -546,9 +539,9 @@ public struct PickerRootView: View {
                     } else if filtered.count > 6 && !useStaticPreviewHeader {
                         ScrollViewReader { proxy in
                             ScrollView(.vertical, showsIndicators: true) {
-                                profileRowsStack(browser: browser, filtered: filtered)
+                                profileRowsStack(filtered: filtered)
                             }
-                            .frame(height: 318)
+                            .frame(height: 312)
                             .onChange(of: controller.state.selectedProfileIndex, initial: true) { _, newIndex in
                                 scrollToSelectedProfile(newIndex, filtered: filtered, proxy: proxy)
                             }
@@ -560,7 +553,7 @@ public struct PickerRootView: View {
                             }
                         }
                     } else {
-                        profileRowsStack(browser: browser, filtered: filtered)
+                        profileRowsStack(filtered: filtered)
                     }
 
                 case let .permissionRequired(expectedURL):
@@ -602,24 +595,14 @@ public struct PickerRootView: View {
         }
     }
 
-    private func profileRowsStack(browser: BrowserApp?, filtered: [BrowserProfile]) -> some View {
-        VStack(spacing: 4) {
+    private func profileRowsStack(filtered: [BrowserProfile]) -> some View {
+        VStack(spacing: 3) {
             ForEach(Array(filtered.enumerated()), id: \.element.id) { index, profile in
-                let accent = browser.map { controller.accentColor(for: $0, profile: profile) }
-                    ?? profile.accentColorHex.flatMap(Color.init(bregdaHex:))
-                    ?? .accentColor
-                let isTarget = controller.launchWarp?.profileID == profile.id
-                let isOtherWarping = isLaunchingWarp && !isTarget
-
                 ProfileRowView(
                     profile: profile,
-                    accentColor: accent,
                     slotNumber: index < 9 ? index + 1 : nil,
                     isSelected: controller.state.selectedProfileIndex == index,
-                    isWarpTarget: isTarget,
-                    isWarpingOther: isOtherWarping,
-                    warpProgress: warpProgress,
-                    motion: motion,
+                    motionEnabled: motion.isEnabled,
                     selectionRailNamespace: profileSelectionRail,
                     onSelect: {
                         controller.send(.clickProfile(index))
@@ -633,8 +616,8 @@ public struct PickerRootView: View {
                 .id(profile.id)
             }
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 7)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
     }
 
     private func scrollToSelectedProfile(
@@ -694,11 +677,11 @@ public struct PickerRootView: View {
                 .padding(.vertical, 3)
                 .background(
                     Capsule()
-                        .fill(activeAccent.opacity(0.18))
+                        .fill(Color.accentColor.opacity(0.18))
                 )
                 .overlay(
                     Capsule()
-                        .strokeBorder(activeAccent.opacity(0.35), lineWidth: 0.5)
+                        .strokeBorder(Color.accentColor.opacity(0.35), lineWidth: 0.5)
                 )
             } else {
                 Text("Type to filter…")
@@ -815,39 +798,12 @@ public struct PickerRootView: View {
 
     // MARK: - Footer
 
-    private var footerMarkShift: CGFloat {
-        if isLaunchingWarp {
-            return 1.0 + 0.55 * warpProgress
-        }
-        if case .profiles = controller.state.mode {
-            return 1.22
-        }
-        return arrivalRevealed ? 0.92 : 0.25
-    }
-
-    private var footerMarkGlow: Double {
-        if isLaunchingWarp { return Double(warpProgress) }
-        if case .profiles = controller.state.mode { return 0.72 }
-        return 0.28
-    }
-
     private var footerBar: some View {
-        HStack(spacing: 9) {
-            BregdaMarkView(
-                shiftProgress: footerMarkShift,
-                accentColor: activeAccent,
-                trackGlow: footerMarkGlow
-            )
-            .frame(width: 15, height: 15)
-            .animation(
-                motion.isEnabled ? .spring(response: 0.42, dampingFraction: 0.76) : nil,
-                value: footerMarkShift
-            )
-
+        HStack(spacing: 10) {
             if let message = controller.state.feedbackMessage {
                 HStack(spacing: 5) {
                     Circle()
-                        .fill(activeAccent)
+                        .fill(Color.accentColor)
                         .frame(width: 5, height: 5)
                     Text(message)
                         .font(.system(size: 11, weight: .medium))
@@ -880,7 +836,7 @@ public struct PickerRootView: View {
         if controller.state.isEditingURL {
             let maxSlot = max(1, min(9, controller.state.browsers.count))
             let chromeSlot = controller.state.browsers.firstIndex(where: \.supportsProfiles).map { $0 + 1 }
-            HStack(spacing: 11) {
+            HStack(spacing: 12) {
                 hintPair("↵", "Done")
                 hintPair(maxSlot == 1 ? "⌘1" : "⌘1–⌘\(maxSlot)", "Open")
                 if let slot = chromeSlot {
@@ -893,7 +849,7 @@ public struct PickerRootView: View {
             case .browsers:
                 let maxSlot = max(1, min(9, controller.state.browsers.count))
                 let chromeSlot = controller.state.browsers.firstIndex(where: \.supportsProfiles).map { $0 + 1 }
-                HStack(spacing: 11) {
+                HStack(spacing: 12) {
                     hintPair(maxSlot == 1 ? "⌘1" : "⌘1–⌘\(maxSlot)", "Open")
                     if let slot = chromeSlot {
                         hintPair("⌘⇧\(slot)", "Profiles")
@@ -904,7 +860,7 @@ public struct PickerRootView: View {
                 }
 
             case .profiles:
-                HStack(spacing: 11) {
+                HStack(spacing: 12) {
                     hintPair("↑↓", "Select")
                     hintPair("↵", "Open")
                     hintPair("⌘D", "Default")
@@ -925,49 +881,10 @@ public struct PickerRootView: View {
         }
     }
 
-    private var luminousDivider: some View {
-        ZStack(alignment: .leading) {
-            hairlineDivider
-            if motion.isEnabled {
-                DividerShimmerLine(
-                    xPhase: controller.dividerShimmerPhase,
-                    visible: controller.dividerShimmerOpacity,
-                    accent: activeAccent
-                )
-            }
-        }
-        .frame(height: 1)
-    }
-
     private var hairlineDivider: some View {
         Rectangle()
             .fill(Color.primary.opacity(0.085))
             .frame(height: 0.75)
-    }
-}
-
-private struct DividerShimmerLine: View {
-    let xPhase: CGFloat
-    let visible: Double
-    let accent: Color
-
-    var body: some View {
-        GeometryReader { geo in
-            let w = geo.size.width
-            Capsule()
-                .fill(
-                    LinearGradient(
-                        colors: [.clear, accent.opacity(0.85), Color.white.opacity(0.9), .clear],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                )
-                .frame(width: w * 0.42, height: 1.5)
-                .offset(x: xPhase * w)
-                .opacity(visible)
-        }
-        .clipped()
-        .allowsHitTesting(false)
     }
 }
 
@@ -976,126 +893,47 @@ private struct DividerShimmerLine: View {
 private struct BrowserRowView: View {
     let browser: BrowserApp
     let icon: NSImage
-    let accentColor: Color
     let slotNumber: Int?
     let isSelected: Bool
-    let isWarpTarget: Bool
-    let isWarpingOther: Bool
-    let warpProgress: CGFloat
-    let motion: EffectiveMotionProfile
+    let motionEnabled: Bool
     let selectionRailNamespace: Namespace.ID
     let profileSummary: String?
     let onSelect: () -> Void
     let onOpenProfiles: () -> Void
     let onHover: (Bool) -> Void
 
-    private var rowOffsetX: CGFloat {
-        if isWarpTarget {
-            return motion.launchTargetSurgeX * warpProgress
-        }
-        if isWarpingOther {
-            return motion.launchOtherRetreatX * warpProgress
-        }
-        return 0
-    }
-
-    private var rowOpacity: Double {
-        if isWarpingOther {
-            return max(0.0, 1.0 - Double(warpProgress) * 1.48)
-        }
-        return 1.0
-    }
-
     var body: some View {
-        ZStack(alignment: .leading) {
-            // Sliding frosted selection pill + glowing Bregda spine bar
-            if isSelected && !isWarpingOther {
+        ZStack {
+            if isSelected {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                accentColor.opacity(isWarpTarget ? 0.14 : 0.11),
-                                Color.primary.opacity(0.095),
-                            ],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
+                    .fill(Color.primary.opacity(0.105))
                     .overlay(
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
                             .strokeBorder(
                                 LinearGradient(
                                     colors: [
-                                        accentColor.opacity(isWarpTarget ? 0.55 : 0.34),
-                                        Color.white.opacity(0.16),
+                                        Color.white.opacity(0.20),
+                                        Color.white.opacity(0.06),
                                     ],
-                                    startPoint: .leading,
-                                    endPoint: .trailing
+                                    startPoint: .top,
+                                    endPoint: .bottom
                                 ),
-                                lineWidth: 0.65
+                                lineWidth: 0.6
                             )
                     )
-                    .overlay(alignment: .leading) {
-                        Capsule()
-                            .fill(accentColor)
-                            .frame(width: 3, height: 24)
-                            .padding(.leading, 4)
-                            .shadow(color: accentColor.opacity(0.65), radius: 5, x: 1, y: 0)
-                            .opacity(isWarpTarget ? max(0, 1 - Double(warpProgress) * 1.2) : 1)
-                    }
-                    .matchedGeometryEffect(id: "browserSelectionRail", in: selectionRailNamespace)
-                    .opacity(isWarpTarget ? max(0.2, 1 - Double(warpProgress) * 0.75) : 1)
+                    .matchedGeometryEffect(id: "browserSelectionPill", in: selectionRailNamespace)
             }
 
-            // Grand Shifted Slip launch track igniting behind the chosen browser
-            if isWarpTarget {
-                ShiftedSlipTrackView(accent: accentColor, progress: warpProgress, cornerRadius: 12)
-
-                // Soft trailing Bregda echo rings along the slip trajectory
-                ForEach(0..<2, id: \.self) { echoIndex in
-                    let lag = CGFloat(echoIndex + 1)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(accentColor.opacity(max(0, 0.55 - 0.18 * Double(lag)) * Double(warpProgress)))
-                        .offset(x: 18 + motion.launchTargetSurgeX * warpProgress * (0.24 * lag))
-                        .blur(radius: CGFloat(echoIndex) * 0.8)
-                        .allowsHitTesting(false)
-                }
-            }
-
-            // Row foreground content
             HStack(spacing: 11) {
-                ZStack {
-                    if isSelected || isWarpTarget {
-                        Circle()
-                            .fill(accentColor.opacity(isWarpTarget ? 0.42 * Double(warpProgress) : 0.16))
-                            .frame(width: isWarpTarget ? 42 : 34, height: isWarpTarget ? 42 : 34)
-                            .blur(radius: isWarpTarget ? 9 : 6)
-                    }
-
-                    Image(nsImage: icon)
-                        .resizable()
-                        .interpolation(.high)
-                        .frame(width: 30, height: 30)
-                        .scaleEffect(
-                            isWarpTarget
-                                ? 1.0 + (motion.launchIconScale - 1.0) * warpProgress
-                                : (isSelected ? 1.05 : 1.0)
-                        )
-                        .shadow(
-                            color: isWarpTarget
-                                ? accentColor.opacity(0.45 * Double(warpProgress))
-                                : Color.black.opacity(0.14),
-                            radius: isWarpTarget ? 8 : 2,
-                            y: isWarpTarget ? 2 : 1
-                        )
-                }
-                .frame(width: 32, height: 32)
-                .animation(motion.isEnabled ? .spring(response: 0.30, dampingFraction: 0.76) : nil, value: isSelected)
+                Image(nsImage: icon)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: 30, height: 30)
+                    .shadow(color: Color.black.opacity(0.14), radius: 2, y: 1)
 
                 VStack(alignment: .leading, spacing: 1.5) {
                     Text(browser.name)
-                        .font(.system(size: 14, weight: (isSelected || isWarpTarget) ? .semibold : .medium))
+                        .font(.system(size: 14, weight: isSelected ? .semibold : .medium))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
 
@@ -1125,42 +963,31 @@ private struct BrowserRowView: View {
                             .padding(.vertical, 4)
                             .background(
                                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .fill(isSelected ? accentColor.opacity(0.18) : Color.primary.opacity(0.06))
+                                    .fill(isSelected ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.06))
                             )
                             .overlay(
                                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                                     .strokeBorder(
-                                        isSelected ? accentColor.opacity(0.38) : Color.primary.opacity(0.09),
+                                        isSelected ? Color.accentColor.opacity(0.32) : Color.primary.opacity(0.09),
                                         lineWidth: 0.5
                                     )
                             )
-                            .foregroundStyle(isSelected ? accentColor : Color.secondary)
+                            .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
                         }
                         .buttonStyle(.plain)
-                        .opacity(isWarpTarget ? max(0, 1 - Double(warpProgress) * 1.5) : 1)
                         .help("Choose \(browser.name) profile (⌘⇧\(slot))")
                     }
 
                     if let slot = slotNumber {
-                        KeycapBadge(
-                            text: "⌘\(slot)",
-                            emphasized: isSelected || isWarpTarget,
-                            glowTint: isWarpTarget ? accentColor : nil
-                        )
-                        .opacity(isWarpTarget ? max(0, 1 - Double(warpProgress) * 1.45) : 1)
+                        KeycapBadge(text: "⌘\(slot)", emphasized: isSelected)
                     }
                 }
             }
-            .padding(.leading, 14)
-            .padding(.trailing, 11)
+            .padding(.horizontal, 10)
             .padding(.vertical, 8)
-            .offset(x: rowOffsetX)
         }
-        .frame(height: 52)
-        .scaleEffect(isWarpingOther ? max(0.94, 1.0 - 0.05 * warpProgress) : 1.0)
-        .blur(radius: isWarpingOther ? motion.launchOtherBlur * warpProgress : 0)
-        .opacity(rowOpacity)
-        .animation(motion.isEnabled ? .spring(response: 0.28, dampingFraction: 0.80) : nil, value: isSelected)
+        .frame(height: 50)
+        .animation(motionEnabled ? .spring(response: 0.26, dampingFraction: 0.84) : nil, value: isSelected)
         .contentShape(Rectangle())
         .onTapGesture(perform: onSelect)
         .onHover(perform: onHover)
@@ -1171,100 +998,42 @@ private struct BrowserRowView: View {
 
 private struct ProfileRowView: View {
     let profile: BrowserProfile
-    let accentColor: Color
     let slotNumber: Int?
     let isSelected: Bool
-    let isWarpTarget: Bool
-    let isWarpingOther: Bool
-    let warpProgress: CGFloat
-    let motion: EffectiveMotionProfile
+    let motionEnabled: Bool
     let selectionRailNamespace: Namespace.ID
     let onSelect: () -> Void
     let onHover: (Bool) -> Void
 
-    private var rowOffsetX: CGFloat {
-        if isWarpTarget {
-            return motion.launchTargetSurgeX * warpProgress
-        }
-        if isWarpingOther {
-            return motion.launchOtherRetreatX * warpProgress
-        }
-        return 0
-    }
-
-    private var rowOpacity: Double {
-        if isWarpingOther {
-            return max(0.0, 1.0 - Double(warpProgress) * 1.48)
-        }
-        return 1.0
-    }
-
     var body: some View {
-        ZStack(alignment: .leading) {
-            if isSelected && !isWarpingOther {
+        ZStack {
+            if isSelected {
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                accentColor.opacity(isWarpTarget ? 0.16 : 0.12),
-                                Color.primary.opacity(0.095),
-                            ],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
+                    .fill(Color.primary.opacity(0.11))
                     .overlay(
                         RoundedRectangle(cornerRadius: 11, style: .continuous)
                             .strokeBorder(
                                 LinearGradient(
                                     colors: [
-                                        accentColor.opacity(isWarpTarget ? 0.55 : 0.36),
-                                        Color.white.opacity(0.16),
+                                        Color.white.opacity(0.20),
+                                        Color.white.opacity(0.06),
                                     ],
-                                    startPoint: .leading,
-                                    endPoint: .trailing
+                                    startPoint: .top,
+                                    endPoint: .bottom
                                 ),
-                                lineWidth: 0.65
+                                lineWidth: 0.6
                             )
                     )
-                    .overlay(alignment: .leading) {
-                        Capsule()
-                            .fill(accentColor)
-                            .frame(width: 3, height: 22)
-                            .padding(.leading, 4)
-                            .shadow(color: accentColor.opacity(0.65), radius: 5, x: 1, y: 0)
-                            .opacity(isWarpTarget ? max(0, 1 - Double(warpProgress) * 1.2) : 1)
-                    }
-                    .matchedGeometryEffect(id: "profileSelectionRail", in: selectionRailNamespace)
-                    .opacity(isWarpTarget ? max(0.2, 1 - Double(warpProgress) * 0.75) : 1)
-            }
-
-            if isWarpTarget {
-                ShiftedSlipTrackView(accent: accentColor, progress: warpProgress, cornerRadius: 11)
+                    .matchedGeometryEffect(id: "profileSelectionPill", in: selectionRailNamespace)
             }
 
             HStack(spacing: 11) {
-                ZStack {
-                    if isSelected || isWarpTarget {
-                        Circle()
-                            .fill(accentColor.opacity(isWarpTarget ? 0.45 * Double(warpProgress) : 0.18))
-                            .frame(width: isWarpTarget ? 38 : 32, height: isWarpTarget ? 38 : 32)
-                            .blur(radius: isWarpTarget ? 8 : 5)
-                    }
-
-                    ProfileAvatarView(profile: profile)
-                        .scaleEffect(
-                            isWarpTarget
-                                ? 1.0 + (motion.launchIconScale - 1.0) * warpProgress
-                                : (isSelected ? 1.05 : 1.0)
-                        )
-                }
-                .frame(width: 30, height: 30)
+                ProfileAvatarView(profile: profile)
 
                 VStack(alignment: .leading, spacing: 1.5) {
                     HStack(spacing: 6) {
                         Text(profile.displayName)
-                            .font(.system(size: 13.5, weight: (isSelected || isWarpTarget) ? .semibold : .medium))
+                            .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
                             .foregroundStyle(.primary)
                             .lineLimit(1)
 
@@ -1273,8 +1042,8 @@ private struct ProfileRowView: View {
                                 .font(.system(size: 9.5, weight: .semibold))
                                 .padding(.horizontal, 5.5)
                                 .padding(.vertical, 1.5)
-                                .background(Capsule().fill(accentColor.opacity(0.18)))
-                                .foregroundStyle(accentColor)
+                                .background(Capsule().fill(Color.accentColor.opacity(0.18)))
+                                .foregroundStyle(Color.accentColor)
                         } else if profile.isLastUsed {
                             Text("Recent")
                                 .font(.system(size: 9.5, weight: .medium))
@@ -1304,29 +1073,19 @@ private struct ProfileRowView: View {
                 Spacer(minLength: 8)
 
                 HStack(spacing: 5) {
-                    if isSelected || isWarpTarget {
-                        KeycapBadge(
-                            text: "↵",
-                            emphasized: true,
-                            glowTint: isWarpTarget ? accentColor : nil
-                        )
+                    if isSelected {
+                        KeycapBadge(text: "↵", emphasized: true)
                     }
                     if let slot = slotNumber {
-                        KeycapBadge(text: "\(slot)", emphasized: false, glowTint: nil)
+                        KeycapBadge(text: "\(slot)", emphasized: false)
                     }
                 }
-                .opacity(isWarpTarget ? max(0, 1 - Double(warpProgress) * 1.45) : 1)
             }
-            .padding(.leading, 14)
-            .padding(.trailing, 11)
+            .padding(.horizontal, 10)
             .padding(.vertical, 7)
-            .offset(x: rowOffsetX)
         }
-        .frame(height: 49)
-        .scaleEffect(isWarpingOther ? max(0.94, 1.0 - 0.05 * warpProgress) : 1.0)
-        .blur(radius: isWarpingOther ? motion.launchOtherBlur * warpProgress : 0)
-        .opacity(rowOpacity)
-        .animation(motion.isEnabled ? .spring(response: 0.28, dampingFraction: 0.80) : nil, value: isSelected)
+        .frame(height: 47)
+        .animation(motionEnabled ? .spring(response: 0.26, dampingFraction: 0.84) : nil, value: isSelected)
         .contentShape(Rectangle())
         .onTapGesture(perform: onSelect)
         .onHover(perform: onHover)
@@ -1378,7 +1137,7 @@ private struct ProfileAvatarView: View {
         }
         .overlay(
             Circle()
-                .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.65)
+                .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.6)
         )
     }
 }
@@ -1388,29 +1147,23 @@ private struct ProfileAvatarView: View {
 private struct KeycapBadge: View {
     let text: String
     let emphasized: Bool
-    var glowTint: Color? = nil
 
     var body: some View {
         Text(text)
             .font(.system(size: 11, weight: .semibold, design: .monospaced))
-            .foregroundStyle(glowTint != nil ? Color.white : (emphasized ? Color.primary : Color.secondary))
+            .foregroundStyle(emphasized ? Color.primary : Color.secondary)
             .frame(minWidth: 22, minHeight: 22)
             .padding(.horizontal, text.count > 1 ? 4 : 0)
             .background(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(
-                        glowTint.map { $0.opacity(0.85) }
-                            ?? (emphasized ? Color.primary.opacity(0.14) : Color.primary.opacity(0.065))
-                    )
+                    .fill(emphasized ? Color.primary.opacity(0.14) : Color.primary.opacity(0.065))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .strokeBorder(
-                        glowTint.map { $0.opacity(0.95) }
-                            ?? (emphasized ? Color.primary.opacity(0.25) : Color.primary.opacity(0.11)),
+                        emphasized ? Color.primary.opacity(0.25) : Color.primary.opacity(0.11),
                         lineWidth: 0.6
                     )
             )
-            .shadow(color: glowTint?.opacity(0.55) ?? .clear, radius: glowTint != nil ? 6 : 0)
     }
 }
