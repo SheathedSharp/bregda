@@ -14,6 +14,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private let preferences = PreferencesStore()
     private let hotKeyManager = GlobalHotKeyManager()
     private let sourceAppResolver = SourceAppResolver()
+    private lazy var linkClickInterceptor = LinkClickInterceptor(preferences: preferences)
     private lazy var profileRepository = ProfileRepository(preferences: preferences)
     private lazy var pickerController = PickerController(
         preferences: preferences,
@@ -50,6 +51,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             hotKeyManager.apply(preferences.effectiveOpenPickerShortcut)
             syncOpenPickerMenuItemShortcut()
+
+            linkClickInterceptor.onInterceptedDecision = { [weak self] decision, source in
+                self?.handleInterceptedClickDecision(decision, source: source)
+            }
+            linkClickInterceptor.onStateChange = { [weak self] _ in
+                self?.syncInterceptMenuItem()
+            }
+            linkClickInterceptor.applyPreferences()
+            syncInterceptMenuItem()
         }
 
         applyLaunchArgumentsIfNeeded()
@@ -62,6 +72,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     public func applicationWillTerminate(_ notification: Notification) {
         activeTabFetchTask?.cancel()
+        linkClickInterceptor.stop()
         sourceAppResolver.stop()
         hotKeyManager.unregister()
     }
@@ -219,6 +230,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         openClipboardItem.tag = 102
         menu.addItem(openClipboardItem)
 
+        let interceptItem = NSMenuItem(
+            title: "Intercept In-App Links",
+            action: #selector(toggleClickInterceptionFromMenu),
+            keyEquivalent: ""
+        )
+        interceptItem.target = self
+        interceptItem.tag = 103
+        menu.addItem(interceptItem)
+
         let prefsItem = NSMenuItem(
             title: "Preferences…",
             action: #selector(openPreferencesAction),
@@ -298,6 +318,98 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 source: effectiveSource,
                 preselectedBrowserIndex: preselectedIndex
             )
+        }
+    }
+
+    private func handleInterceptedClickDecision(
+        _ decision: ClickInterceptDecision,
+        source: LinkSourceContext
+    ) {
+        switch decision {
+        case .passThrough:
+            break
+
+        case let .interceptToPicker(url, _):
+            let discovery = BrowserDiscovery.discoverInstalled(
+                preferences: preferences,
+                ownBundleID: Bundle.main.bundleIdentifier
+            )
+            let preselectedIndex = Self.smartInterceptPreselectIndex(
+                source: source,
+                activeBrowsers: discovery.activeBrowsers
+            )
+            presentPicker(
+                for: url,
+                source: source,
+                preselectedBrowserIndex: preselectedIndex
+            )
+
+        case let .interceptToAutoRoute(browser, profileDirectory, url, reason):
+            let routingReason: RoutingReason
+            switch reason {
+            case let .matchedBrowserRule(rule):
+                routingReason = .matchedRule(rule)
+            default:
+                routingReason = .defaultPicker
+            }
+            performAutoRoute(
+                browser: browser,
+                profileDirectory: profileDirectory,
+                url: url,
+                source: source,
+                reason: routingReason
+            )
+        }
+    }
+
+    private static func smartInterceptPreselectIndex(
+        source: LinkSourceContext,
+        activeBrowsers: [BrowserApp]
+    ) -> Int {
+        guard let hostID = source.inferredHostBrowserBundleID,
+              let sourceIndex = activeBrowsers.firstIndex(where: { $0.bundleIdentifier == hostID })
+        else {
+            return 0
+        }
+        if activeBrowsers[sourceIndex].supportsProfiles {
+            return sourceIndex
+        }
+        return activeBrowsers.firstIndex(where: { $0.bundleIdentifier != hostID }) ?? 0
+    }
+
+    @objc private func toggleClickInterceptionFromMenu() {
+        var config = preferences.clickInterceptPreferences
+        config.isEnabled.toggle()
+        preferences.clickInterceptPreferences = config
+
+        if config.isEnabled && !AXLinkExtractor.isAccessibilityTrusted(prompt: true) {
+            linkClickInterceptor.applyPreferences()
+            syncInterceptMenuItem()
+            openPreferences()
+            return
+        }
+
+        linkClickInterceptor.applyPreferences()
+        syncInterceptMenuItem()
+        preferencesViewModel?.refresh()
+    }
+
+    private func syncInterceptMenuItem() {
+        guard let item = statusItem?.menu?.item(withTag: 103) else { return }
+        let enabled = preferences.clickInterceptPreferences.isEnabled
+        switch linkClickInterceptor.state {
+        case .active:
+            item.title = "Intercept In-App Links"
+            item.state = .on
+        case .needsAccessibilityPermission:
+            item.title = "Intercept In-App Links (Needs Permission…)"
+            item.state = .mixed
+        case .tapCreationFailed:
+            item.title = "Intercept In-App Links (Unavailable)"
+            item.state = .off
+        case .disabled:
+            item.title = "Intercept In-App Links"
+            item.state = enabled ? .mixed : .off
         }
     }
 
@@ -948,6 +1060,7 @@ extension AppDelegate: NSMenuDelegate {
             setDefaultItem.isHidden = isCurrentlyDefaultBrowser()
         }
         syncOpenPickerMenuItemShortcut()
+        syncInterceptMenuItem()
     }
 }
 
