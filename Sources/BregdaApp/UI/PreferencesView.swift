@@ -6,7 +6,8 @@ import UniformTypeIdentifiers
 
 public enum PreferencesTab: String, CaseIterable, Identifiable, Sendable {
     case general = "General"
-    case routing = "Smart Routing"
+    case routing = "Routing"
+    case intercept = "Intercept"
     case motion = "Motion"
 
     public var id: String { rawValue }
@@ -15,8 +16,32 @@ public enum PreferencesTab: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .general: return "safari"
         case .routing: return "arrow.triangle.branch"
+        case .intercept: return "hand.tap"
         case .motion: return "sparkles"
         }
+    }
+}
+
+public struct InterceptAppEntry: Identifiable, Hashable, Sendable {
+    public var id: String { bundleIdentifier }
+    public let bundleIdentifier: String
+    public let displayName: String
+    public let isInstalled: Bool
+    public let isBuiltInPreset: Bool
+    public let appURL: URL?
+
+    public init(
+        bundleIdentifier: String,
+        displayName: String,
+        isInstalled: Bool,
+        isBuiltInPreset: Bool,
+        appURL: URL? = nil
+    ) {
+        self.bundleIdentifier = bundleIdentifier
+        self.displayName = displayName
+        self.isInstalled = isInstalled
+        self.isBuiltInPreset = isBuiltInPreset
+        self.appURL = appURL
     }
 }
 
@@ -73,6 +98,12 @@ public final class PreferencesViewModel: ObservableObject {
     @Published public var suggestedSourceApps: [SourceAppChoice] = []
     @Published public var copiedBookmarkletFlash: Bool = false
 
+    // Click Interception (Opt-in)
+    @Published public var clickIntercept: ClickInterceptPreferences = ClickInterceptPreferences()
+    @Published public var interceptRuntimeState: ClickInterceptRuntimeState = .disabled
+    @Published public var isAccessibilityTrusted: Bool = false
+    @Published public var interceptAppEntries: [InterceptAppEntry] = []
+
     // Motion
     @Published public var motionStyle: MotionStyle = .expressive
     @Published public var showWarpHUDOnAutoRoute: Bool = true
@@ -82,6 +113,7 @@ public final class PreferencesViewModel: ObservableObject {
     public let preferences: PreferencesStore
     public let profileRepository: ProfileRepository
     private let hotKeyManager: GlobalHotKeyManager?
+    private let clickInterceptor: LinkClickInterceptor?
     private let ownBundleID: String?
     private let onPreviewLaunchWarp: (() -> Void)?
     private let onPreviewAutoRouteHUD: (() -> Void)?
@@ -91,6 +123,7 @@ public final class PreferencesViewModel: ObservableObject {
         preferences: PreferencesStore,
         profileRepository: ProfileRepository,
         hotKeyManager: GlobalHotKeyManager? = nil,
+        clickInterceptor: LinkClickInterceptor? = nil,
         ownBundleID: String? = Bundle.main.bundleIdentifier,
         onPreviewLaunchWarp: (() -> Void)? = nil,
         onPreviewAutoRouteHUD: (() -> Void)? = nil
@@ -98,6 +131,7 @@ public final class PreferencesViewModel: ObservableObject {
         self.preferences = preferences
         self.profileRepository = profileRepository
         self.hotKeyManager = hotKeyManager
+        self.clickInterceptor = clickInterceptor
         self.ownBundleID = ownBundleID
         self.onPreviewLaunchWarp = onPreviewLaunchWarp
         self.onPreviewAutoRouteHUD = onPreviewAutoRouteHUD
@@ -115,6 +149,10 @@ public final class PreferencesViewModel: ObservableObject {
         captureActiveBrowserTabOnShortcut = preferences.captureActiveBrowserTabOnShortcut
         inBrowserLinkBehavior = preferences.inBrowserLinkBehavior
         routingRules = preferences.routingRules
+        clickIntercept = preferences.clickInterceptPreferences
+        isAccessibilityTrusted = AXLinkExtractor.isAccessibilityTrusted(prompt: false)
+        clickInterceptor?.applyPreferences()
+        interceptRuntimeState = clickInterceptor?.state ?? (clickIntercept.isEnabled ? (isAccessibilityTrusted ? .active : .needsAccessibilityPermission) : .disabled)
         motionStyle = preferences.motionStyle
         showWarpHUDOnAutoRoute = preferences.showWarpHUDOnAutoRoute
         systemReduceMotionEnabled = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -136,6 +174,7 @@ public final class PreferencesViewModel: ObservableObject {
         refreshDefaultBrowserStatus()
         refreshLaunchAtLogin()
         refreshSuggestedSourceApps()
+        refreshInterceptAppEntries()
 
         var states: [String: ProfileLoadState] = [:]
         for browser in discovery.activeBrowsers where browser.supportsProfiles {
@@ -506,6 +545,178 @@ public final class PreferencesViewModel: ObservableObject {
         launchAtLogin = SMAppService.mainApp.status == .enabled
     }
 
+    // MARK: - Click Interception Controls
+
+    public func setClickInterceptEnabled(_ enabled: Bool) {
+        var updated = clickIntercept
+        updated.isEnabled = enabled
+        updateClickInterceptPreferences(updated, promptAccessibilityIfNeeded: enabled)
+    }
+
+    public func setClickInterceptModifier(_ modifier: ClickInterceptModifier) {
+        var updated = clickIntercept
+        updated.modifierTrigger = modifier
+        updateClickInterceptPreferences(updated)
+    }
+
+    public func setInterceptBrowserRuleMatches(_ enabled: Bool) {
+        var updated = clickIntercept
+        updated.interceptBrowserRuleMatches = enabled
+        updateClickInterceptPreferences(updated)
+    }
+
+    public func setInterceptBrowserCrossSiteLinks(_ enabled: Bool) {
+        var updated = clickIntercept
+        updated.interceptBrowserCrossSiteLinks = enabled
+        updateClickInterceptPreferences(updated)
+    }
+
+    public func setHandoffInAppBrowserWindows(_ enabled: Bool) {
+        var updated = clickIntercept
+        updated.handoffInAppBrowserWindows = enabled
+        updateClickInterceptPreferences(updated)
+    }
+
+    public func setAutoCloseHandedOffInAppWindow(_ enabled: Bool) {
+        var updated = clickIntercept
+        updated.autoCloseHandedOffInAppWindow = enabled
+        updateClickInterceptPreferences(updated)
+    }
+
+    public func setAlwaysInterceptApp(_ bundleID: String, enabled: Bool) {
+        var updated = clickIntercept
+        if enabled {
+            updated.alwaysInterceptBundleIDs.insert(bundleID)
+        } else {
+            updated.alwaysInterceptBundleIDs.remove(bundleID)
+        }
+        updateClickInterceptPreferences(updated)
+    }
+
+    public func removeCustomAlwaysInterceptApp(_ bundleID: String) {
+        var updated = clickIntercept
+        updated.alwaysInterceptBundleIDs.remove(bundleID)
+        updateClickInterceptPreferences(updated)
+        refreshInterceptAppEntries()
+    }
+
+    public func addCustomAlwaysInterceptAppFromDisk() {
+        let panel = NSOpenPanel()
+        panel.title = "Add App for Direct Link Interception"
+        panel.message = "Select an app whose built-in browser opens links internally (e.g. WeChat, Slack, Notion)."
+        panel.prompt = "Add App"
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+
+        guard panel.runModal() == .OK, let appURL = panel.url else { return }
+        guard let bundle = Bundle(url: appURL),
+              let bundleID = bundle.bundleIdentifier
+        else {
+            statusNotice = "Selected item does not have a valid bundle identifier."
+            return
+        }
+        if bundleID == KnownBrowsers.bregdaOwnBundleID || bundleID == ownBundleID {
+            statusNotice = "Bregda cannot intercept itself."
+            return
+        }
+
+        let canonical = KnownInAppBrowserApps.canonicalBundleID(for: bundleID)
+        var updated = clickIntercept
+        updated.alwaysInterceptBundleIDs.insert(canonical)
+        updateClickInterceptPreferences(updated)
+        refreshInterceptAppEntries()
+        let name = bundle.localizedInfoDictionary?["CFBundleDisplayName"] as? String
+            ?? bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
+            ?? bundle.object(forInfoDictionaryKey: "CFBundleName") as? String
+            ?? appURL.deletingPathExtension().lastPathComponent
+        statusNotice = "Added \(name) to direct link interception."
+    }
+
+    public func requestAccessibilityPermission() {
+        _ = AXLinkExtractor.isAccessibilityTrusted(prompt: true)
+        AXLinkExtractor.openAccessibilitySettings()
+        recheckAccessibilityPermission()
+    }
+
+    public func recheckAccessibilityPermission() {
+        isAccessibilityTrusted = AXLinkExtractor.isAccessibilityTrusted(prompt: false)
+        clickInterceptor?.applyPreferences()
+        interceptRuntimeState = clickInterceptor?.state ?? (clickIntercept.isEnabled ? (isAccessibilityTrusted ? .active : .needsAccessibilityPermission) : .disabled)
+        if isAccessibilityTrusted && clickIntercept.isEnabled {
+            statusNotice = "Accessibility granted — link click interception is now active."
+        }
+    }
+
+    private func updateClickInterceptPreferences(
+        _ updated: ClickInterceptPreferences,
+        promptAccessibilityIfNeeded: Bool = false
+    ) {
+        preferences.clickInterceptPreferences = updated
+        clickIntercept = updated
+        if promptAccessibilityIfNeeded && !AXLinkExtractor.isAccessibilityTrusted(prompt: false) {
+            _ = AXLinkExtractor.isAccessibilityTrusted(prompt: true)
+        }
+        isAccessibilityTrusted = AXLinkExtractor.isAccessibilityTrusted(prompt: false)
+        clickInterceptor?.applyPreferences()
+        interceptRuntimeState = clickInterceptor?.state ?? (updated.isEnabled ? (isAccessibilityTrusted ? .active : .needsAccessibilityPermission) : .disabled)
+    }
+
+    private func refreshInterceptAppEntries() {
+        var entries: [InterceptAppEntry] = []
+        var seen: Set<String> = []
+
+        for preset in KnownInAppBrowserApps.all {
+            let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: preset.bundleIdentifier)
+            let isInstalled = appURL != nil
+            let isEnabled = clickIntercept.alwaysInterceptBundleIDs.contains(preset.bundleIdentifier)
+            if isInstalled || isEnabled {
+                let displayName: String
+                if let appURL, let bundle = Bundle(url: appURL) {
+                    displayName = bundle.localizedInfoDictionary?["CFBundleDisplayName"] as? String
+                        ?? bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
+                        ?? preset.displayName
+                } else {
+                    displayName = preset.displayName
+                }
+                entries.append(InterceptAppEntry(
+                    bundleIdentifier: preset.bundleIdentifier,
+                    displayName: displayName,
+                    isInstalled: isInstalled,
+                    isBuiltInPreset: true,
+                    appURL: appURL
+                ))
+                seen.insert(preset.bundleIdentifier)
+            }
+        }
+
+        // Include any user-added custom bundle IDs
+        let customIDs = clickIntercept.alwaysInterceptBundleIDs.filter { !seen.contains($0) }.sorted()
+        for bundleID in customIDs {
+            let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+            let name: String
+            if let appURL, let bundle = Bundle(url: appURL) {
+                name = bundle.localizedInfoDictionary?["CFBundleDisplayName"] as? String
+                    ?? bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
+                    ?? bundle.object(forInfoDictionaryKey: "CFBundleName") as? String
+                    ?? appURL.deletingPathExtension().lastPathComponent
+            } else {
+                name = bundleID
+            }
+            entries.append(InterceptAppEntry(
+                bundleIdentifier: bundleID,
+                displayName: name,
+                isInstalled: appURL != nil,
+                isBuiltInPreset: false,
+                appURL: appURL
+            ))
+        }
+
+        interceptAppEntries = entries
+    }
+
     private func refreshSuggestedSourceApps() {
         var seen: Set<String> = [ownBundleID ?? KnownBrowsers.bregdaOwnBundleID, KnownBrowsers.bregdaOwnBundleID]
         var list: [SourceAppChoice] = []
@@ -558,6 +769,8 @@ public struct PreferencesView: View {
                         generalTabContent
                     case .routing:
                         routingTabContent
+                    case .intercept:
+                        interceptTabContent
                     case .motion:
                         motionTabContent
                     }
@@ -576,7 +789,7 @@ public struct PreferencesView: View {
                 .padding(20)
             }
         }
-        .frame(width: 540, height: 590)
+        .frame(width: 560, height: 610)
         .onAppear {
             viewModel.refresh()
         }
@@ -1277,7 +1490,294 @@ public struct PreferencesView: View {
         }
     }
 
-    // MARK: - Tab 3: Motion & Bregda Experience
+    // MARK: - Tab 3: Click Interception (Opt-in)
+
+    private var interceptTabContent: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            interceptMasterCard
+            interceptModifierSection
+            interceptInAppBrowsersSection
+            interceptWebBrowsersSection
+        }
+    }
+
+    private var interceptStatusColor: Color {
+        switch viewModel.interceptRuntimeState {
+        case .active:
+            return .green
+        case .needsAccessibilityPermission, .tapCreationFailed:
+            return .orange
+        case .disabled:
+            return Color.secondary.opacity(0.55)
+        }
+    }
+
+    private var interceptStatusSubtitle: String {
+        switch viewModel.interceptRuntimeState {
+        case .active:
+            return "Active — intercepting configured links before apps open their own built-in browser."
+        case .needsAccessibilityPermission:
+            return "Accessibility permission required so Bregda can inspect clicked links."
+        case .tapCreationFailed:
+            return "Could not create macOS event tap — re-grant Accessibility for Bregda in System Settings."
+        case .disabled:
+            return "Optional. Enable to catch links in WeChat, Chrome, and other apps that bypass the default browser."
+        }
+    }
+
+    private var interceptMasterCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                Circle()
+                    .fill(interceptStatusColor)
+                    .frame(width: 9, height: 9)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Intercept In-App & Browser Link Clicks")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text(interceptStatusSubtitle)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Spacer(minLength: 8)
+
+                Toggle("", isOn: Binding(
+                    get: { viewModel.clickIntercept.isEnabled },
+                    set: { viewModel.setClickInterceptEnabled($0) }
+                ))
+                .labelsHidden()
+                .toggleStyle(.switch)
+            }
+
+            if viewModel.clickIntercept.isEnabled && !viewModel.isAccessibilityTrusted {
+                Divider()
+                HStack(spacing: 10) {
+                    Image(systemName: "lock.shield")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.orange)
+                    Text("Enable Bregda under System Settings → Privacy & Security → Accessibility.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button("Check Again") {
+                        viewModel.recheckAccessibilityPermission()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    Button("Grant Access…") {
+                        viewModel.requestAccessibilityPermission()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                }
+            }
+        }
+        .padding(12)
+        .background(cardBackground)
+        .overlay(cardBorder)
+    }
+
+    private var interceptModifierSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionHeader(
+                "Modifier + Click (Any App)",
+                subtitle: "Hold this modifier while clicking any URL in Chrome, Safari, WeChat, or any app to open Bregda’s picker"
+            )
+
+            HStack(spacing: 12) {
+                Text("Trigger")
+                    .font(.system(size: 12.5, weight: .medium))
+                Spacer()
+                Picker("", selection: Binding(
+                    get: { viewModel.clickIntercept.modifierTrigger },
+                    set: { viewModel.setClickInterceptModifier($0) }
+                )) {
+                    ForEach(ClickInterceptModifier.allCases) { mod in
+                        Text(mod.displayName).tag(mod)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 220)
+            }
+            .padding(12)
+            .background(cardBackground)
+            .overlay(cardBorder)
+            .opacity(viewModel.clickIntercept.isEnabled ? 1 : 0.55)
+            .disabled(!viewModel.clickIntercept.isEnabled)
+        }
+    }
+
+    private var interceptInAppBrowsersSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                sectionHeader(
+                    "Built-in Browser Apps (Direct Left-Click)",
+                    subtitle: "Catch ordinary left-clicks on URLs inside chat & super-apps before their built-in WebView opens"
+                )
+                Spacer()
+                Button("Add App…") {
+                    viewModel.addCustomAlwaysInterceptAppFromDisk()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(!viewModel.clickIntercept.isEnabled)
+            }
+
+            VStack(alignment: .leading, spacing: 0) {
+                if viewModel.interceptAppEntries.isEmpty {
+                    Text("No built-in browser apps configured yet. Click “Add App…” to pick one.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .padding(12)
+                } else {
+                    ForEach(Array(viewModel.interceptAppEntries.enumerated()), id: \.element.id) { index, entry in
+                        let isOn = viewModel.clickIntercept.alwaysInterceptBundleIDs.contains(entry.bundleIdentifier)
+                        HStack(spacing: 10) {
+                            if let appURL = entry.appURL {
+                                Image(nsImage: NSWorkspace.shared.icon(forFile: appURL.path))
+                                    .resizable()
+                                    .frame(width: 22, height: 22)
+                            } else {
+                                Image(systemName: "app.dashed")
+                                    .font(.system(size: 16))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 22, height: 22)
+                            }
+
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(entry.displayName)
+                                    .font(.system(size: 12.5, weight: .medium))
+                                if !entry.isInstalled {
+                                    Text("Not installed")
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(.tertiary)
+                                }
+                            }
+
+                            Spacer()
+
+                            if !entry.isBuiltInPreset {
+                                Button {
+                                    viewModel.removeCustomAlwaysInterceptApp(entry.bundleIdentifier)
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.borderless)
+                                .help("Remove \(entry.displayName)")
+                            }
+
+                            Toggle("", isOn: Binding(
+                                get: { isOn },
+                                set: { viewModel.setAlwaysInterceptApp(entry.bundleIdentifier, enabled: $0) }
+                            ))
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+
+                        if index < viewModel.interceptAppEntries.count - 1 {
+                            Divider().padding(.leading, 44)
+                        }
+                    }
+                }
+
+                Divider()
+
+                VStack(alignment: .leading, spacing: 9) {
+                    Toggle(isOn: Binding(
+                        get: { viewModel.clickIntercept.handoffInAppBrowserWindows },
+                        set: { viewModel.setHandoffInAppBrowserWindows($0) }
+                    )) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Also catch link cards & newly opened built-in browser windows")
+                                .font(.system(size: 12, weight: .medium))
+                            Text("For rich share cards (e.g. WeChat Official Account cards) that hide the URL until the internal WebView opens.")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+
+                    Toggle("Auto-close the built-in browser window after Bregda takes over", isOn: Binding(
+                        get: { viewModel.clickIntercept.autoCloseHandedOffInAppWindow },
+                        set: { viewModel.setAutoCloseHandedOffInAppWindow($0) }
+                    ))
+                    .font(.system(size: 11.5))
+                    .padding(.leading, 18)
+                    .disabled(!viewModel.clickIntercept.handoffInAppBrowserWindows)
+                    .opacity(viewModel.clickIntercept.handoffInAppBrowserWindows ? 1 : 0.55)
+                }
+                .padding(12)
+            }
+            .background(cardBackground)
+            .overlay(cardBorder)
+            .opacity(viewModel.clickIntercept.isEnabled ? 1 : 0.55)
+            .disabled(!viewModel.clickIntercept.isEnabled)
+        }
+    }
+
+    private var interceptWebBrowsersSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionHeader(
+                "Inside Web Browsers (Chrome, Safari, Arc…)",
+                subtitle: "Direct left-clicks on web pages remain untouched unless one of these rules matches"
+            )
+
+            VStack(alignment: .leading, spacing: 11) {
+                Toggle(isOn: Binding(
+                    get: { viewModel.clickIntercept.interceptBrowserRuleMatches },
+                    set: { viewModel.setInterceptBrowserRuleMatches($0) }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Intercept links matching a Routing rule for another browser or profile")
+                            .font(.system(size: 12.5, weight: .medium))
+                        Text("e.g. Clicking an internal work domain in Safari or Chrome Personal automatically hands off to Chrome Work.")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
+                Toggle(isOn: Binding(
+                    get: { viewModel.clickIntercept.interceptBrowserCrossSiteLinks },
+                    set: { viewModel.setInterceptBrowserCrossSiteLinks($0) }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Intercept clicks to external sites (different domain from current page)")
+                            .font(.system(size: 12.5, weight: .medium))
+                        Text("Same-site navigation stays in your current tab; jumping to a different site opens Bregda’s picker.")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.shield")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                    Text("Editable text fields (address bar, search inputs, compose boxes) and double-clicks are never intercepted.")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(cardBackground)
+            .overlay(cardBorder)
+            .opacity(viewModel.clickIntercept.isEnabled ? 1 : 0.55)
+            .disabled(!viewModel.clickIntercept.isEnabled)
+        }
+    }
+
+    // MARK: - Tab 4: Motion & Bregda Experience
 
     private var motionTabContent: some View {
         VStack(alignment: .leading, spacing: 18) {

@@ -385,7 +385,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         if config.isEnabled && !AXLinkExtractor.isAccessibilityTrusted(prompt: true) {
             linkClickInterceptor.applyPreferences()
             syncInterceptMenuItem()
-            openPreferences()
+            openPreferences(initialTab: .intercept)
             return
         }
 
@@ -678,11 +678,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - Preferences
 
     @objc private func openPreferencesAction() {
-        openPreferences()
+        openPreferences(initialTab: nil)
     }
 
-    public func openPreferences() {
+    public func openPreferences(initialTab: PreferencesTab? = nil) {
         if let existing = preferencesWindow {
+            if let initialTab {
+                preferencesViewModel?.selectedTab = initialTab
+            }
             preferencesViewModel?.refresh()
             NSApp.activate(ignoringOtherApps: true)
             existing.makeKeyAndOrderFront(nil)
@@ -693,6 +696,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             preferences: preferences,
             profileRepository: profileRepository,
             hotKeyManager: hotKeyManager,
+            clickInterceptor: linkClickInterceptor,
             onPreviewLaunchWarp: { [weak self] in
                 self?.previewLaunchWarpAnimation()
             },
@@ -700,6 +704,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.previewAutoRouteWarpHUD()
             }
         )
+        if let initialTab {
+            viewModel.selectedTab = initialTab
+        }
         let hosting = NSHostingController(rootView: PreferencesView(viewModel: viewModel))
         let window = NSWindow(contentViewController: hosting)
         window.title = "Bregda Preferences"
@@ -1065,6 +1072,14 @@ extension AppDelegate: NSMenuDelegate {
 }
 
 extension AppDelegate: NSWindowDelegate {
+    public func windowDidBecomeKey(_ notification: Notification) {
+        if (notification.object as? NSWindow) === preferencesWindow {
+            linkClickInterceptor.applyPreferences()
+            syncInterceptMenuItem()
+            preferencesViewModel?.refresh()
+        }
+    }
+
     public func windowWillClose(_ notification: Notification) {
         if (notification.object as? NSWindow) === preferencesWindow {
             preferencesViewModel?.cancelShortcutRecording()
