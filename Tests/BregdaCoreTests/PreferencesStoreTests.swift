@@ -71,4 +71,24 @@ import Testing
         #expect(reloaded.motionStyle == .subtle)
         #expect(reloaded.showWarpHUDOnAutoRoute == false)
     }
+
+    @Test func clickInterceptPreferencesDefaultDisabledAndRoundTrip() {
+        let suite = UserDefaults(suiteName: UUID().uuidString)!
+        let store = PreferencesStore(userDefaults: suite)
+
+        #expect(store.clickInterceptPreferences.isEnabled == false)
+        #expect(store.clickInterceptPreferences.modifierTrigger == .option)
+        #expect(store.clickInterceptPreferences.alwaysInterceptBundleIDs.contains("com.tencent.xinWeChat"))
+
+        var updated = store.clickInterceptPreferences
+        updated.isEnabled = true
+        updated.modifierTrigger = .commandOption
+        updated.interceptBrowserCrossSiteLinks = true
+        updated.handoffInAppBrowserWindows = false
+        updated.alwaysInterceptBundleIDs.insert("com.custom.chat")
+        store.clickInterceptPreferences = updated
+
+        let reloaded = PreferencesStore(userDefaults: suite)
+        #expect(reloaded.clickInterceptPreferences == updated)
+    }
 }

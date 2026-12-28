@@ -17,6 +17,7 @@ public final class PreferencesStore: @unchecked Sendable {
         static let captureActiveBrowserTabOnShortcut = "captureActiveBrowserTabOnShortcut"
         static let motionStyle = "motionStyle"
         static let showWarpHUDOnAutoRoute = "showWarpHUDOnAutoRoute"
+        static let clickInterceptPreferences = "clickInterceptPreferences"
     }
 
     public init(userDefaults: UserDefaults = .standard) {
@@ -132,6 +133,25 @@ public final class PreferencesStore: @unchecked Sendable {
         set {
             synchronized {
                 userDefaults.set(newValue, forKey: Keys.showWarpHUDOnAutoRoute)
+            }
+        }
+    }
+
+    public var clickInterceptPreferences: ClickInterceptPreferences {
+        get {
+            synchronized {
+                guard let data = userDefaults.data(forKey: Keys.clickInterceptPreferences),
+                      let decoded = try? JSONDecoder().decode(ClickInterceptPreferences.self, from: data)
+                else {
+                    return ClickInterceptPreferences()
+                }
+                return decoded
+            }
+        }
+        set {
+            synchronized {
+                guard let data = try? JSONEncoder().encode(newValue) else { return }
+                userDefaults.set(data, forKey: Keys.clickInterceptPreferences)
             }
         }
     }
