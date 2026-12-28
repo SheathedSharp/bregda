@@ -14,7 +14,25 @@ public enum BrowserLaunchPlan {
         isBrowserAlreadyRunning: Bool,
         executableURL: URL?
     ) -> LaunchStrategy {
-        let targetProfileDir = explicitProfile?.directoryName ?? browser.defaultProfileDirectory
+        build(
+            browser: browser,
+            explicitProfileDirectory: explicitProfile?.directoryName,
+            url: url,
+            isBrowserAlreadyRunning: isBrowserAlreadyRunning,
+            executableURL: executableURL
+        )
+    }
+
+    public static func build(
+        browser: BrowserApp,
+        explicitProfileDirectory: String?,
+        url: URL,
+        isBrowserAlreadyRunning: Bool,
+        executableURL: URL?
+    ) -> LaunchStrategy {
+        let trimmedExplicit = explicitProfileDirectory?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveExplicit = trimmedExplicit?.isEmpty == true ? nil : trimmedExplicit
+        let targetProfileDir = effectiveExplicit ?? browser.defaultProfileDirectory
 
         if !browser.supportsProfiles || targetProfileDir == nil {
             return .workspaceOpenURL(appURL: browser.appURL, url: url)

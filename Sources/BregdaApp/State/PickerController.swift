@@ -1,12 +1,46 @@
 import AppKit
-import Foundation
-import Observation
 import BregdaCore
+import Observation
+import SwiftUI
+
+public struct LaunchPortalState: Equatable {
+    public let id: UUID
+    public let browser: BrowserApp
+    public let profile: BrowserProfile?
+    public let displayTitle: String
+    public let displayHost: String
+    public let isPreview: Bool
+
+    public init(
+        id: UUID = UUID(),
+        browser: BrowserApp,
+        profile: BrowserProfile?,
+        url: URL?,
+        isPreview: Bool = false
+    ) {
+        self.id = id
+        self.browser = browser
+        self.profile = profile
+        if let profile {
+            self.displayTitle = "\(browser.name) · \(profile.displayName)"
+        } else {
+            self.displayTitle = browser.name
+        }
+        if let url {
+            let formatted = URLDisplayFormatter.format(url)
+            self.displayHost = formatted.displayHost.isEmpty ? url.absoluteString : formatted.displayHost
+        } else {
+            self.displayHost = ""
+        }
+        self.isPreview = isPreview
+    }
+}
 
 @MainActor
 @Observable
 public final class PickerController {
     public private(set) var state: PickerState
+    public private(set) var sourceContext: LinkSourceContext = LinkSourceContext(origin: .manual)
     public private(set) var browserIcons: [String: NSImage] = [:]
     public private(set) var cachedProfileStates: [String: ProfileLoadState] = [:]
     public private(set) var isPermissionPanelOpen: Bool = false
@@ -14,16 +48,30 @@ public final class PickerController {
     public private(set) var urlFocusRequestID: Int = 0
     public private(set) var urlSelectAllOnFocus: Bool = false
     public private(set) var urlResignFocusRequestID: Int = 0
+    public private(set) var presentationSequence: Int = 0
+    public private(set) var launchPortal: LaunchPortalState?
+    public private(set) var effectiveMotionProfile: EffectiveMotionProfile = .expressive
+
+    // Optical arrival & Portal Morph motion channels (CLT-safe @Observable state)
+    public var arrivalSettled: Bool = true
+    public var portalContentOpacity: Double = 0.0
+    public var portalContentBlur: CGFloat = 5.0
+    public var portalContentScale: CGFloat = 0.94
+    public var portalMarkShift: CGFloat = 0.0
+    public var portalRimAngle: Double = -55
+    public var portalRimOpacity: Double = 0.0
 
     public let preferences: PreferencesStore
     public let profileRepository: ProfileRepository
     public let launcher: BrowserLauncher
 
     public var onDismiss: ((_ shouldHideApp: Bool) -> Void)?
+    public var onLaunchPortalMorph: ((_ motion: EffectiveMotionProfile) -> Void)?
     public var onOpenPreferences: (() -> Void)?
 
     private var demoProfileOverrides: [String: ProfileLoadState] = [:]
     private var dismissAfterCopyTask: Task<Void, Never>?
+    private var portalMotionTask: Task<Void, Never>?
     private var hoverGate = PointerHoverGate()
 
     public init(
@@ -41,12 +89,24 @@ public final class PickerController {
         self.demoProfileOverrides = overrides
     }
 
-    public func present(url: URL?, ownBundleID: String? = Bundle.main.bundleIdentifier) {
+    public func present(
+        url: URL?,
+        source: LinkSourceContext = LinkSourceContext(origin: .manual),
+        preselectedBrowserIndex: Int = 0,
+        ownBundleID: String? = Bundle.main.bundleIdentifier
+    ) {
         dismissAfterCopyTask?.cancel()
+        portalMotionTask?.cancel()
         copiedFlash = false
+        launchPortal = nil
+        resetPortalChannels()
+        sourceContext = source
+        effectiveMotionProfile = EffectiveMotionProfile.resolve(preferences.motionStyle)
+        presentationSequence &+= 1
 
         let discovery = BrowserDiscovery.discoverInstalled(preferences: preferences, ownBundleID: ownBundleID)
         let browsers = discovery.activeBrowsers
+        let safeSelectedIndex = browsers.isEmpty ? 0 : min(max(0, preselectedBrowserIndex), browsers.count - 1)
 
         for browser in browsers {
             if browserIcons[browser.bundleIdentifier] == nil {
@@ -57,7 +117,7 @@ public final class PickerController {
         state = PickerState(
             url: url,
             browsers: browsers,
-            selectedBrowserIndex: 0,
+            selectedBrowserIndex: safeSelectedIndex,
             selectedProfileIndex: 0,
             mode: .browsers,
             useCleanedURL: preferences.stripTrackingParamsByDefault,
@@ -76,13 +136,138 @@ public final class PickerController {
         hoverGate.lock(at: Self.currentPointerPoint())
     }
 
+    public func cancelLaunchPortal() {
+        portalMotionTask?.cancel()
+        launchPortal = nil
+        resetPortalChannels()
+    }
+
+    private func resetPortalChannels() {
+        portalContentOpacity = 0.0
+        portalContentBlur = 5.0
+        portalContentScale = 0.94
+        portalMarkShift = 0.0
+        portalRimAngle = -55
+        portalRimOpacity = 0.0
+    }
+
+    public func runArrivalAnimation() {
+        let motion = effectiveMotionProfile
+        guard motion.isEnabled else {
+            arrivalSettled = true
+            return
+        }
+        arrivalSettled = false
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            withAnimation(.spring(response: max(0.20, motion.arrivalDuration), dampingFraction: 0.86)) {
+                self.arrivalSettled = true
+            }
+        }
+    }
+
+    public func runPortalMorphAnimation(motion: EffectiveMotionProfile) {
+        portalMotionTask?.cancel()
+        resetPortalChannels()
+
+        guard motion.isEnabled else {
+            portalContentOpacity = 1.0
+            portalContentBlur = 0.0
+            portalContentScale = 1.0
+            portalMarkShift = 1.0
+            return
+        }
+
+        let collapseDuration = motion.morphCollapseDuration
+        let poiseMs = Int(((collapseDuration + motion.morphPoiseHold) * 1000).rounded())
+        let ascentDuration = motion.morphAscentDuration
+
+        portalMotionTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            try? await Task.sleep(for: .milliseconds(35))
+            guard !Task.isCancelled else { return }
+
+            withAnimation(.timingCurve(0.16, 1.0, 0.3, 1.0, duration: collapseDuration)) {
+                self.portalContentOpacity = 1.0
+                self.portalContentBlur = 0.0
+                self.portalContentScale = 1.0
+            }
+
+            withAnimation(.spring(response: 0.44, dampingFraction: 0.76)) {
+                self.portalMarkShift = 1.0
+            }
+
+            self.portalRimOpacity = 0.85
+            withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: collapseDuration + motion.morphPoiseHold + 0.16)) {
+                self.portalRimAngle = 250
+            }
+
+            try? await Task.sleep(for: .milliseconds(max(80, poiseMs - 35)))
+            guard !Task.isCancelled else { return }
+
+            withAnimation(.easeIn(duration: ascentDuration * 0.90)) {
+                self.portalContentBlur = 4.0
+                self.portalContentScale = 0.95
+                self.portalRimOpacity = 0.0
+            }
+        }
+    }
+
+    public func setStaticSnapshotReady(portalBrowserIndex: Int? = nil, portalProfile: BrowserProfile? = nil) {
+        arrivalSettled = true
+        if let idx = portalBrowserIndex, idx >= 0, idx < state.browsers.count {
+            let browser = state.browsers[idx]
+            launchPortal = LaunchPortalState(
+                browser: browser,
+                profile: portalProfile,
+                url: state.effectiveURL ?? state.url,
+                isPreview: true
+            )
+            portalContentOpacity = 1.0
+            portalContentBlur = 0.0
+            portalContentScale = 1.0
+            portalMarkShift = 1.0
+            portalRimAngle = 140
+            portalRimOpacity = 0.75
+        } else {
+            launchPortal = nil
+            resetPortalChannels()
+        }
+    }
+
+    public func triggerPreviewLaunchWarp(for browser: BrowserApp? = nil, profile: BrowserProfile? = nil) {
+        let targetBrowser = browser ?? state.activeBrowser ?? state.browsers.first
+        guard let targetBrowser else { return }
+        if let idx = state.browsers.firstIndex(where: { $0.id == targetBrowser.id }) {
+            state.selectedBrowserIndex = idx
+        }
+        let motion = EffectiveMotionProfile.resolve(preferences.motionStyle)
+        effectiveMotionProfile = motion
+        let resolvedProfile = profile ?? resolveProfile(directoryName: targetBrowser.defaultProfileDirectory, for: targetBrowser)
+        launchPortal = LaunchPortalState(
+            browser: targetBrowser,
+            profile: resolvedProfile,
+            url: state.effectiveURL ?? state.url,
+            isPreview: true
+        )
+        if motion.isEnabled, let onLaunchPortalMorph {
+            runPortalMorphAnimation(motion: motion)
+            onLaunchPortalMorph(motion)
+        } else {
+            onDismiss?(false)
+            cancelLaunchPortal()
+        }
+    }
+
     public func focusURLEditor(selectAll: Bool) {
+        guard launchPortal == nil else { return }
         send(.beginEditingURL)
         urlSelectAllOnFocus = selectAll
         urlFocusRequestID &+= 1
     }
 
     public func pasteURLFromClipboard() {
+        guard launchPortal == nil else { return }
         let raw = NSPasteboard.general.string(forType: .string)
             ?? NSPasteboard.general.string(forType: .URL)
             ?? ""
@@ -90,6 +275,7 @@ public final class PickerController {
     }
 
     public func send(_ input: PickerInput) {
+        guard launchPortal == nil else { return }
         if Self.shouldLockHover(for: input) {
             hoverGate.lock(at: Self.currentPointerPoint())
         }
@@ -103,12 +289,14 @@ public final class PickerController {
     }
 
     public func handleHoverBrowser(_ index: Int, pointerLocation: NSPoint = NSEvent.mouseLocation) {
+        guard launchPortal == nil else { return }
         let point = PointerPoint(x: pointerLocation.x, y: pointerLocation.y)
         guard hoverGate.shouldAcceptHover(at: point) else { return }
         send(.hoverBrowser(index))
     }
 
     public func handleHoverProfile(_ index: Int, pointerLocation: NSPoint = NSEvent.mouseLocation) {
+        guard launchPortal == nil else { return }
         let point = PointerPoint(x: pointerLocation.x, y: pointerLocation.y)
         guard hoverGate.shouldAcceptHover(at: point) else { return }
         send(.hoverProfile(index))
@@ -136,6 +324,23 @@ public final class PickerController {
         let image = NSWorkspace.shared.icon(forFile: browser.appURL.path)
         browserIcons[browser.bundleIdentifier] = image
         return image
+    }
+
+    public func resolveProfile(directoryName: String?, for browser: BrowserApp) -> BrowserProfile? {
+        guard browser.supportsProfiles else { return nil }
+        let targetDir = directoryName ?? browser.defaultProfileDirectory
+        guard let targetDir, !targetDir.isEmpty else { return nil }
+
+        let loadState: ProfileLoadState
+        if let cached = cachedProfileStates[browser.bundleIdentifier] {
+            loadState = cached
+        } else {
+            loadState = loadProfileStateSync(for: browser)
+            cachedProfileStates[browser.bundleIdentifier] = loadState
+        }
+
+        guard case let .loaded(profiles) = loadState else { return nil }
+        return profiles.first(where: { $0.directoryName == targetDir })
     }
 
     public func profileSummary(for browser: BrowserApp) -> String? {
@@ -230,12 +435,31 @@ public final class PickerController {
             break
 
         case let .launch(browser, profile, url):
-            onDismiss?(false)
+            // 1. Zero-latency launch on frame 0.
             do {
                 try launcher.launch(browser: browser, profile: profile, url: url)
             } catch {
                 NSLog("Bregda failed to launch %@: %@", browser.name, error.localizedDescription)
             }
+
+            // 2. Morph the Spotlight panel into a sculpted Departure Capsule above the arriving browser.
+            let motion = EffectiveMotionProfile.resolve(preferences.motionStyle)
+            effectiveMotionProfile = motion
+
+            if !motion.isEnabled || onLaunchPortalMorph == nil {
+                onDismiss?(false)
+                return
+            }
+
+            let resolvedProfile = profile ?? resolveProfile(directoryName: browser.defaultProfileDirectory, for: browser)
+            launchPortal = LaunchPortalState(
+                browser: browser,
+                profile: resolvedProfile,
+                url: url,
+                isPreview: false
+            )
+            runPortalMorphAnimation(motion: motion)
+            onLaunchPortalMorph?(motion)
 
         case let .loadProfiles(browser):
             if let cached = cachedProfileStates[browser.bundleIdentifier] {

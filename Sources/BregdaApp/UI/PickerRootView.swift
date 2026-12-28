@@ -8,6 +8,13 @@ public struct PickerRootView: View {
     var useStaticPreviewHeader: Bool
     var onMeasuredHeightChange: (CGFloat) -> Void
 
+    @Namespace private var browserSelectionRail
+    @Namespace private var profileSelectionRail
+
+    /// Concentric inner geometry: outer panel cornerRadius (26) - list inset (10) = row cornerRadius (16).
+    private static let listInset: CGFloat = 10
+    private static let rowCornerRadius: CGFloat = 16
+
     public init(
         controller: PickerController,
         showFallbackBorder: Bool = false,
@@ -20,6 +27,10 @@ public struct PickerRootView: View {
         self.onMeasuredHeightChange = onMeasuredHeightChange
     }
 
+    private var motion: EffectiveMotionProfile {
+        controller.effectiveMotionProfile
+    }
+
     private var formatted: FormattedURL? {
         controller.state.formattedURL
     }
@@ -30,19 +41,106 @@ public struct PickerRootView: View {
     }
 
     public var body: some View {
-        VStack(spacing: 0) {
-            urlHeaderBar
+        Group {
+            if let portal = controller.launchPortal {
+                departurePortalCapsule(portal: portal)
+            } else {
+                pickerContentBody
+            }
+        }
+        .onAppear {
+            if useStaticPreviewHeader {
+                controller.arrivalSettled = true
+            } else {
+                controller.runArrivalAnimation()
+            }
+        }
+        .onChange(of: controller.presentationSequence) { _, _ in
+            if useStaticPreviewHeader {
+                controller.arrivalSettled = true
+            } else {
+                controller.runArrivalAnimation()
+            }
+        }
+    }
 
-            hairlineDivider
+    // MARK: - Sculpted Monochrome Launch Departure Capsule
+
+    private func departurePortalCapsule(portal: LaunchPortalState) -> some View {
+        HStack(spacing: 14) {
+            Image(nsImage: controller.icon(for: portal.browser))
+                .resizable()
+                .interpolation(.high)
+                .frame(width: 34, height: 34)
+                .shadow(color: Color.black.opacity(0.20), radius: 3, y: 1.5)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(portal.displayTitle)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+
+                if !portal.displayHost.isEmpty {
+                    Text(portal.displayHost)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            BregdaMarkView(shiftProgress: controller.portalMarkShift)
+                .frame(width: 20, height: 20)
+                .padding(.trailing, 4)
+        }
+        .padding(.horizontal, 18)
+        .frame(width: SpotlightGlassPanel.portalWidth, height: SpotlightGlassPanel.portalHeight)
+        .scaleEffect(controller.portalContentScale)
+        .blur(radius: controller.portalContentBlur)
+        .opacity(controller.portalContentOpacity)
+        .overlay {
+            if showFallbackBorder {
+                Capsule()
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(0.28),
+                                Color.white.opacity(0.08),
+                                Color.black.opacity(0.12),
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.75
+                    )
+                    .allowsHitTesting(false)
+            }
+        }
+        .overlay {
+            OpticalGlassRimSweep(
+                angleDegrees: controller.portalRimAngle,
+                opacity: controller.portalRimOpacity,
+                cornerRadius: SpotlightGlassPanel.portalCornerRadius
+            )
+        }
+        .clipShape(Capsule())
+    }
+
+    // MARK: - Main Picker Body (Native macOS Tahoe Spotlight Glass)
+
+    private var pickerContentBody: some View {
+        let settled = useStaticPreviewHeader || !motion.isEnabled || controller.arrivalSettled
+
+        return VStack(spacing: 0) {
+            spotlightURLHeader
+
+            insetHairlineDivider
 
             Group {
                 switch controller.state.mode {
                 case .browsers:
                     browsersList
-                        .transition(.asymmetric(
-                            insertion: .opacity.combined(with: .offset(x: -10)),
-                            removal: .opacity.combined(with: .offset(x: -10))
-                        ))
+                        .transition(spatialTransition(isProfiles: false))
 
                 case let .profiles(browserID, loadState, filterQuery):
                     profilesSection(
@@ -50,28 +148,30 @@ public struct PickerRootView: View {
                         loadState: loadState,
                         filterQuery: filterQuery
                     )
-                    .transition(.asymmetric(
-                        insertion: .opacity.combined(with: .offset(x: 12)),
-                        removal: .opacity.combined(with: .offset(x: 12))
-                    ))
+                    .transition(spatialTransition(isProfiles: true))
                 }
             }
-            .animation(.spring(response: 0.22, dampingFraction: 0.88), value: modeIdentity)
+            .animation(
+                motion.isEnabled ? .spring(response: 0.34, dampingFraction: 0.86) : nil,
+                value: modeIdentity
+            )
 
-            hairlineDivider
+            insetHairlineDivider
 
-            footerBar
+            sereneFooterBar
         }
         .frame(width: SpotlightGlassPanel.defaultWidth)
         .fixedSize(horizontal: false, vertical: true)
+        .scaleEffect(settled ? 1.0 : motion.arrivalScale)
+        .blur(radius: settled ? 0.0 : motion.arrivalBlur)
         .overlay {
             if showFallbackBorder {
                 RoundedRectangle(cornerRadius: SpotlightGlassPanel.cornerRadius, style: .continuous)
                     .strokeBorder(
                         LinearGradient(
                             colors: [
-                                Color.white.opacity(0.28),
-                                Color.white.opacity(0.08),
+                                Color.white.opacity(0.24),
+                                Color.white.opacity(0.07),
                                 Color.black.opacity(0.10),
                             ],
                             startPoint: .top,
@@ -89,6 +189,16 @@ public struct PickerRootView: View {
         }
     }
 
+    private func spatialTransition(isProfiles: Bool) -> AnyTransition {
+        guard motion.isEnabled else { return .identity }
+        let shift = motion.chamberShiftX
+        let offsetX = isProfiles ? shift : -shift
+        return .asymmetric(
+            insertion: .opacity.combined(with: .offset(x: offsetX)).combined(with: .scale(scale: 0.98)),
+            removal: .opacity.combined(with: .offset(x: offsetX * 0.72)).combined(with: .scale(scale: 0.98))
+        )
+    }
+
     private var modeIdentity: String {
         switch controller.state.mode {
         case .browsers:
@@ -98,18 +208,15 @@ public struct PickerRootView: View {
         }
     }
 
-    // MARK: - URL Header
+    // MARK: - Airy Native Spotlight URL Bar
 
-    private var urlHeaderBar: some View {
-        HStack(spacing: 10) {
-            ZStack {
-                Circle()
-                    .fill(urlHeaderIconSecure ? Color.green.opacity(0.16) : Color.primary.opacity(0.08))
-                    .frame(width: 24, height: 24)
-                Image(systemName: urlHeaderIconName)
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(urlHeaderIconSecure ? Color.green : Color.secondary)
-            }
+    private var spotlightURLHeader: some View {
+        HStack(spacing: 11) {
+            // Bare native SF Symbol — no circular blob behind it
+            Image(systemName: urlHeaderIconName)
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(urlHeaderIconSecure ? Color.secondary : Color.tertiaryLabelStyle)
+                .frame(width: 18, alignment: .center)
 
             Group {
                 if useStaticPreviewHeader {
@@ -118,14 +225,14 @@ public struct PickerRootView: View {
                             ? formatted!.displayHost
                             : (controller.state.url?.absoluteString ?? "")
                         Text(hostText)
-                            .font(.system(size: 13.5, weight: .semibold))
+                            .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(.primary)
                             .lineLimit(1)
                             .layoutPriority(2)
 
                         if !displayedPath.isEmpty {
                             Text(displayedPath)
-                                .font(.system(size: 12, weight: .regular, design: .monospaced))
+                                .font(.system(size: 13.5, weight: .regular))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
@@ -152,82 +259,78 @@ public struct PickerRootView: View {
                             }
                         }
                     )
-                    .frame(height: 18)
-                    .padding(.horizontal, 6)
-                    .frame(height: 26)
+                    .frame(height: 20)
+                    .padding(.horizontal, controller.state.isEditingURL ? 7 : 0)
+                    .frame(height: 28)
                     .background(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(controller.state.isEditingURL ? Color.primary.opacity(0.08) : Color.clear)
+                            .fill(controller.state.isEditingURL ? Color.primary.opacity(0.075) : Color.clear)
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(urlFieldBorderColor, lineWidth: 1)
+                            .strokeBorder(urlFieldBorderColor, lineWidth: 0.9)
                     )
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            if (formatted?.trackingParameterCount ?? 0) > 0 {
-                Button {
-                    controller.send(.toggleCleanURL)
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: controller.state.useCleanedURL ? "sparkles" : "line.3.horizontal.decrease")
-                            .font(.system(size: 9.5, weight: .semibold))
-                        Text("-\(formatted!.trackingParameterCount)")
-                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+            // Quiet, weightless right-side controls (no heavy square boxes)
+            HStack(spacing: 4) {
+                if (formatted?.trackingParameterCount ?? 0) > 0 {
+                    Button {
+                        controller.send(.toggleCleanURL)
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: controller.state.useCleanedURL ? "sparkles" : "line.3.horizontal.decrease")
+                                .font(.system(size: 10, weight: .medium))
+                            Text("-\(formatted!.trackingParameterCount)")
+                                .font(.system(size: 11, weight: .medium, design: .rounded))
+                                .monospacedDigit()
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3.5)
+                        .background(
+                            Capsule()
+                                .fill(controller.state.useCleanedURL ? Color.green.opacity(0.16) : Color.primary.opacity(0.06))
+                        )
+                        .foregroundStyle(controller.state.useCleanedURL ? Color.green : Color.secondary)
                     }
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3.5)
-                    .background(
-                        Capsule()
-                            .fill(controller.state.useCleanedURL ? Color.green.opacity(0.20) : Color.primary.opacity(0.07))
-                    )
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(
-                                controller.state.useCleanedURL ? Color.green.opacity(0.45) : Color.primary.opacity(0.10),
-                                lineWidth: 0.5
-                            )
-                    )
-                    .foregroundStyle(controller.state.useCleanedURL ? Color.green : Color.secondary)
+                    .buttonStyle(QuietPressButtonStyle())
+                    .help("Strip tracking parameters (⌘T)")
                 }
-                .buttonStyle(.plain)
-                .help("Toggle tracking parameter removal (⌘T)")
-            }
 
-            if !controller.state.isEditingURL {
+                if !controller.state.isEditingURL {
+                    Button {
+                        controller.focusURLEditor(selectAll: true)
+                    } label: {
+                        Image(systemName: "pencil")
+                            .font(.system(size: 12.5, weight: .regular))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 26, height: 26)
+                    }
+                    .buttonStyle(QuietPressButtonStyle())
+                    .help("Edit URL (⌘L)")
+                }
+
                 Button {
-                    controller.focusURLEditor(selectAll: true)
+                    controller.send(.copyURL)
                 } label: {
-                    Image(systemName: "pencil")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(Color.secondary)
-                        .frame(width: 24, height: 24)
+                    Image(systemName: controller.copiedFlash ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 12.5, weight: controller.copiedFlash ? .semibold : .regular))
+                        .foregroundStyle(controller.copiedFlash ? Color.green : Color.secondary)
+                        .frame(width: 26, height: 26)
+                        .scaleEffect(controller.copiedFlash ? 1.08 : 1.0)
+                        .animation(.spring(response: 0.24, dampingFraction: 0.72), value: controller.copiedFlash)
                 }
-                .buttonStyle(.plain)
-                .help("Edit URL (⌘L)")
+                .buttonStyle(QuietPressButtonStyle())
+                .help("Copy URL (⌘C)")
+                .disabled(controller.state.effectiveURL == nil)
+                .opacity(controller.state.effectiveURL == nil ? 0.35 : 1)
             }
-
-            Button {
-                controller.send(.copyURL)
-            } label: {
-                Image(systemName: controller.copiedFlash ? "checkmark" : "doc.on.doc")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(controller.copiedFlash ? Color.green : Color.secondary)
-                    .frame(width: 26, height: 24)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(controller.copiedFlash ? Color.green.opacity(0.16) : Color.primary.opacity(0.06))
-                    )
-            }
-            .buttonStyle(.plain)
-            .help("Copy URL (⌘C)")
-            .disabled(controller.state.effectiveURL == nil)
-            .opacity(controller.state.effectiveURL == nil ? 0.45 : 1)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .padding(.leading, 18)
+        .padding(.trailing, 14)
+        .frame(height: 54)
     }
 
     private var urlFieldBorderColor: Color {
@@ -235,7 +338,7 @@ public struct PickerRootView: View {
             return Color.orange.opacity(0.75)
         }
         if controller.state.isEditingURL {
-            return Color.accentColor.opacity(0.65)
+            return Color.primary.opacity(0.20)
         }
         return Color.clear
     }
@@ -246,12 +349,12 @@ public struct PickerRootView: View {
 
     private var urlHeaderIconName: String {
         guard let url = controller.state.url else {
-            return "link"
+            return "magnifyingglass"
         }
         if url.isFileURL {
-            return "doc.text"
+            return "doc"
         }
-        return formatted?.isSecure == true ? "lock.fill" : "globe"
+        return formatted?.isSecure == true ? "lock" : "globe"
     }
 
     // MARK: - Browsers List
@@ -262,14 +365,14 @@ public struct PickerRootView: View {
         return Group {
             if count == 0 {
                 emptyBrowsersState
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 8)
+                    .padding(.horizontal, Self.listInset)
+                    .padding(.vertical, Self.listInset)
             } else if count > 7 && !useStaticPreviewHeader {
                 ScrollViewReader { proxy in
                     ScrollView(.vertical, showsIndicators: true) {
                         browserRowsStack(browsers: browsers)
                     }
-                    .frame(height: 370)
+                    .frame(height: 400)
                     .onChange(of: controller.state.selectedBrowserIndex, initial: true) { _, newIndex in
                         guard newIndex >= 0, newIndex < count else { return }
                         let anchor: UnitPoint? = newIndex == 0 ? .top : (newIndex == count - 1 ? .bottom : nil)
@@ -283,13 +386,16 @@ public struct PickerRootView: View {
     }
 
     private func browserRowsStack(browsers: [BrowserApp]) -> some View {
-        VStack(spacing: 3) {
+        VStack(spacing: 2) {
             ForEach(Array(browsers.enumerated()), id: \.element.id) { index, browser in
                 BrowserRowView(
                     browser: browser,
                     icon: controller.icon(for: browser),
                     slotNumber: index < 9 ? index + 1 : nil,
                     isSelected: controller.state.selectedBrowserIndex == index,
+                    cornerRadius: Self.rowCornerRadius,
+                    motionEnabled: motion.isEnabled,
+                    selectionRailNamespace: browserSelectionRail,
                     profileSummary: controller.profileSummary(for: browser),
                     onSelect: {
                         controller.send(.clickBrowser(index))
@@ -306,7 +412,7 @@ public struct PickerRootView: View {
                 .id(browser.id)
             }
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, Self.listInset)
         .padding(.vertical, 8)
     }
 
@@ -322,7 +428,7 @@ public struct PickerRootView: View {
                 .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 24)
+        .padding(.vertical, 26)
     }
 
     // MARK: - Profiles Mode
@@ -368,13 +474,13 @@ public struct PickerRootView: View {
                             }
                         }
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 24)
+                        .padding(.vertical, 26)
                     } else if filtered.count > 6 && !useStaticPreviewHeader {
                         ScrollViewReader { proxy in
                             ScrollView(.vertical, showsIndicators: true) {
                                 profileRowsStack(filtered: filtered)
                             }
-                            .frame(height: 312)
+                            .frame(height: 320)
                             .onChange(of: controller.state.selectedProfileIndex, initial: true) { _, newIndex in
                                 scrollToSelectedProfile(newIndex, filtered: filtered, proxy: proxy)
                             }
@@ -429,12 +535,15 @@ public struct PickerRootView: View {
     }
 
     private func profileRowsStack(filtered: [BrowserProfile]) -> some View {
-        VStack(spacing: 3) {
+        VStack(spacing: 2) {
             ForEach(Array(filtered.enumerated()), id: \.element.id) { index, profile in
                 ProfileRowView(
                     profile: profile,
                     slotNumber: index < 9 ? index + 1 : nil,
                     isSelected: controller.state.selectedProfileIndex == index,
+                    cornerRadius: Self.rowCornerRadius,
+                    motionEnabled: motion.isEnabled,
+                    selectionRailNamespace: profileSelectionRail,
                     onSelect: {
                         controller.send(.clickProfile(index))
                     },
@@ -447,8 +556,9 @@ public struct PickerRootView: View {
                 .id(profile.id)
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
+        .padding(.horizontal, Self.listInset)
+        .padding(.bottom, 8)
+        .padding(.top, 2)
     }
 
     private func scrollToSelectedProfile(
@@ -462,36 +572,34 @@ public struct PickerRootView: View {
     }
 
     private func profilesBreadcrumb(browser: BrowserApp?, filterQuery: String) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 7) {
             Button {
                 controller.send(.back)
             } label: {
-                HStack(spacing: 4) {
+                HStack(spacing: 6) {
                     Image(systemName: "chevron.left")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
                     if let browser {
                         Image(nsImage: controller.icon(for: browser))
                             .resizable()
                             .interpolation(.high)
-                            .frame(width: 16, height: 16)
+                            .frame(width: 17, height: 17)
                         Text(browser.name)
                             .font(.system(size: 12.5, weight: .semibold))
                             .foregroundStyle(.primary)
                     }
                 }
-                .padding(.horizontal, 7)
                 .padding(.vertical, 4)
-                .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(Color.primary.opacity(0.07))
-                )
+                .padding(.trailing, 4)
+                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(QuietPressButtonStyle())
             .help("Back to browsers (Esc)")
 
             Text("Profiles")
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(.secondary)
+                .font(.system(size: 12, weight: .regular))
+                .foregroundStyle(.tertiary)
 
             Spacer(minLength: 8)
 
@@ -501,44 +609,34 @@ public struct PickerRootView: View {
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(.secondary)
                     Text(filterQuery)
-                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                        .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(.primary)
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(
-                    Capsule()
-                        .fill(Color.accentColor.opacity(0.18))
-                )
-                .overlay(
-                    Capsule()
-                        .strokeBorder(Color.accentColor.opacity(0.35), lineWidth: 0.5)
-                )
+                .padding(.horizontal, 9)
+                .padding(.vertical, 3.5)
+                .background(Capsule().fill(Color.primary.opacity(0.09)))
             } else {
-                Text("Type to filter…")
+                Text("Type to filter")
                     .font(.system(size: 11))
                     .foregroundStyle(.tertiary)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 9)
-        .padding(.bottom, 5)
+        .padding(.horizontal, 16)
+        .padding(.top, 10)
+        .padding(.bottom, 6)
     }
 
     private func permissionRequiredCard(browser: BrowserApp?, expectedURL: URL) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.accentColor.opacity(0.16))
-                        .frame(width: 34, height: 34)
-                    Image(systemName: "folder.badge.gearshape")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(Color.accentColor)
-                }
+        VStack(alignment: .leading, spacing: 11) {
+            HStack(spacing: 11) {
+                Image(systemName: "folder.badge.gearshape")
+                    .font(.system(size: 20, weight: .light))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 30)
+
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Allow Bregda to read \(browser?.name ?? "Chrome") profiles")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(.primary)
                     Text("macOS protects Chrome’s Local State file. Confirm the pre-selected folder once.")
                         .font(.system(size: 11.5))
@@ -550,7 +648,7 @@ public struct PickerRootView: View {
             HStack(spacing: 12) {
                 Text("~/Library/Application Support/\(browser?.chromiumDataSubpath ?? "Google/Chrome")")
                     .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.tertiary)
                     .lineLimit(1)
                     .truncationMode(.middle)
 
@@ -565,31 +663,25 @@ public struct PickerRootView: View {
                         Text("Grant Access")
                             .font(.system(size: 12, weight: .semibold))
                         Text("↵")
-                            .font(.system(size: 11, weight: .medium, design: .monospaced))
-                            .opacity(0.85)
+                            .font(.system(size: 11, weight: .medium))
+                            .opacity(0.8)
                     }
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 5.5)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(Color.accentColor)
-                    )
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(Color.accentColor))
                     .foregroundStyle(.white)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(QuietPressButtonStyle())
             }
         }
-        .padding(12)
+        .padding(14)
         .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: Self.rowCornerRadius, style: .continuous)
                 .fill(Color.primary.opacity(0.055))
         )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.5)
-        )
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+        .padding(.horizontal, Self.listInset)
+        .padding(.bottom, 10)
+        .padding(.top, 4)
     }
 
     private func diagnosticCard(
@@ -618,271 +710,319 @@ public struct PickerRootView: View {
                     .controlSize(.small)
             }
         }
-        .padding(12)
+        .padding(14)
         .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.primary.opacity(0.05))
+            RoundedRectangle(cornerRadius: Self.rowCornerRadius, style: .continuous)
+                .fill(Color.primary.opacity(0.055))
         )
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+        .padding(.horizontal, Self.listInset)
+        .padding(.bottom, 10)
     }
 
-    // MARK: - Footer
+    // MARK: - Serene Native Footer Strip
 
-    private var footerBar: some View {
-        HStack(spacing: 10) {
+    private var sereneFooterBar: some View {
+        HStack(spacing: 8) {
+            // Left: live feedback, quiet source whisper, or minimalist Bregda brand mark
             if let message = controller.state.feedbackMessage {
+                Text(message)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .transition(.opacity)
+            } else if let sourceBadge = controller.sourceContext.displayBadge, !controller.state.isEditingURL {
                 HStack(spacing: 5) {
-                    Circle()
-                        .fill(Color.accentColor)
-                        .frame(width: 5, height: 5)
-                    Text(message)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.primary)
+                    Image(systemName: sourceOriginIcon)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Text(sourceBadge)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.secondary)
                 }
-                .transition(.opacity)
+                .lineLimit(1)
             } else {
-                footerHints
+                BregdaMarkView(shiftProgress: 1.0)
+                    .frame(width: 13, height: 13)
+                    .opacity(0.55)
             }
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 8)
+
+            // Right: restrained, calm contextual action pair (never a 5-item wall)
+            footerContextActions
 
             Button {
                 controller.openPreferences()
             } label: {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 10.5, weight: .medium))
+                Image(systemName: "gearshape")
+                    .font(.system(size: 11.5, weight: .regular))
                     .foregroundStyle(.tertiary)
-                    .padding(4)
+                    .frame(width: 22, height: 22)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(QuietPressButtonStyle())
             .help("Preferences (⌘,)")
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
+        .padding(.leading, 18)
+        .padding(.trailing, 14)
+        .frame(height: 36)
     }
 
     @ViewBuilder
-    private var footerHints: some View {
+    private var footerContextActions: some View {
         if controller.state.isEditingURL {
-            let maxSlot = max(1, min(9, controller.state.browsers.count))
-            let chromeSlot = controller.state.browsers.firstIndex(where: \.supportsProfiles).map { $0 + 1 }
             HStack(spacing: 12) {
-                hintPair("↵", "Done")
-                hintPair(maxSlot == 1 ? "⌘1" : "⌘1–⌘\(maxSlot)", "Open")
-                if let slot = chromeSlot {
-                    hintPair("⌘⇧\(slot)", "Profiles")
-                }
-                hintPair("Esc", "Cancel")
+                quietHint("Done", "↵")
+                quietHint("Cancel", "Esc")
             }
         } else {
             switch controller.state.mode {
             case .browsers:
-                let maxSlot = max(1, min(9, controller.state.browsers.count))
-                let chromeSlot = controller.state.browsers.firstIndex(where: \.supportsProfiles).map { $0 + 1 }
                 HStack(spacing: 12) {
-                    hintPair(maxSlot == 1 ? "⌘1" : "⌘1–⌘\(maxSlot)", "Open")
-                    if let slot = chromeSlot {
-                        hintPair("⌘⇧\(slot)", "Profiles")
+                    if let active = controller.state.activeBrowser {
+                        quietHint("Open \(active.name)", "↵")
+                    } else {
+                        quietHint("Open", "↵")
                     }
-                    hintPair("⌘L", "Edit")
-                    hintPair("⌘C", "Copy")
-                    hintPair("Esc", "Close")
+                    quietHint("Edit", "⌘L")
                 }
 
-            case .profiles:
-            HStack(spacing: 12) {
-                hintPair("↑↓", "Select")
-                hintPair("↵", "Open")
-                hintPair("⌘D", "Default")
-                hintPair("Esc", "Back")
-            }
+            case let .profiles(_, loadState, _):
+                HStack(spacing: 12) {
+                    if case .permissionRequired = loadState {
+                        quietHint("Grant Access", "↵")
+                    } else if case .loaded = loadState {
+                        quietHint("Set Default", "⌘D")
+                    }
+                    quietHint("Back", "Esc")
+                }
             }
         }
     }
 
-    private func hintPair(_ keys: String, _ label: String) -> some View {
+    private func quietHint(_ label: String, _ key: String) -> some View {
         HStack(spacing: 4) {
-            Text(keys)
-                .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                .foregroundStyle(.secondary)
             Text(label)
-                .font(.system(size: 10.5))
+                .font(.system(size: 11))
                 .foregroundStyle(.tertiary)
+            Text(key)
+                .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                .foregroundStyle(.secondary)
         }
     }
 
-    private var hairlineDivider: some View {
+    private var sourceOriginIcon: String {
+        switch controller.sourceContext.origin {
+        case .activeBrowserTab:
+            return "macwindow"
+        case .clipboard:
+            return "doc.on.clipboard"
+        case .bregdaScheme:
+            return "arrow.triangle.branch"
+        case .externalClick:
+            return "arrow.up.forward.app"
+        case .manual:
+            return "link"
+        }
+    }
+
+    private var insetHairlineDivider: some View {
         Rectangle()
-            .fill(Color.primary.opacity(0.085))
-            .frame(height: 0.75)
+            .fill(Color.primary.opacity(0.075))
+            .frame(height: 0.5)
+            .padding(.horizontal, 16)
     }
 }
 
-// MARK: - Browser Row
+private extension Color {
+    static var tertiaryLabelStyle: Color {
+        Color.primary.opacity(0.45)
+    }
+}
+
+private struct QuietPressButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.55 : 1.0)
+            .scaleEffect(configuration.isPressed ? 0.96 : 1.0)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+// MARK: - Native Spotlight Browser Row
 
 private struct BrowserRowView: View {
     let browser: BrowserApp
     let icon: NSImage
     let slotNumber: Int?
     let isSelected: Bool
+    let cornerRadius: CGFloat
+    let motionEnabled: Bool
+    let selectionRailNamespace: Namespace.ID
     let profileSummary: String?
     let onSelect: () -> Void
     let onOpenProfiles: () -> Void
     let onHover: (Bool) -> Void
 
     var body: some View {
-        HStack(spacing: 11) {
-            Image(nsImage: icon)
-                .resizable()
-                .interpolation(.high)
-                .frame(width: 30, height: 30)
-                .shadow(color: Color.black.opacity(0.14), radius: 2, y: 1)
+        ZStack {
+            // Pure borderless velvety Liquid Glass selection pill (zero wireframe outline!)
+            if isSelected {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(Color.primary.opacity(0.095))
+                    .matchedGeometryEffect(id: "browserSelectionPill", in: selectionRailNamespace)
+            }
 
-            VStack(alignment: .leading, spacing: 1.5) {
-                Text(browser.name)
-                    .font(.system(size: 14, weight: isSelected ? .semibold : .medium))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
+            HStack(spacing: 12) {
+                Image(nsImage: icon)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: 34, height: 34)
+                    .shadow(color: Color.black.opacity(0.16), radius: 2.5, y: 1)
 
-                if let summary = profileSummary {
-                    Text(summary)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(browser.name)
+                        .font(.system(size: 14.5, weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
-                }
-            }
 
-            Spacer(minLength: 8)
-
-            HStack(spacing: 6) {
-                if browser.supportsProfiles, let slot = slotNumber {
-                    Button(action: onOpenProfiles) {
-                        HStack(spacing: 4) {
-                            Text("⌘⇧\(slot)")
-                                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                            Text("Profiles")
-                                .font(.system(size: 10.5, weight: .medium))
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 8.5, weight: .semibold))
-                                .opacity(0.7)
-                        }
-                        .padding(.horizontal, 7.5)
-                        .padding(.vertical, 4)
-                        .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(isSelected ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.06))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .strokeBorder(
-                                    isSelected ? Color.accentColor.opacity(0.35) : Color.primary.opacity(0.09),
-                                    lineWidth: 0.5
-                                )
-                        )
-                        .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                    if let summary = profileSummary {
+                        Text(summary)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
-                    .buttonStyle(.plain)
-                    .help("Choose \(browser.name) profile (⌘⇧\(slot))")
                 }
 
-                if let slot = slotNumber {
-                    KeycapBadge(text: "⌘\(slot)", emphasized: isSelected)
+                Spacer(minLength: 8)
+
+                // De-boxed native macOS menu-style trailing controls
+                HStack(spacing: 10) {
+                    if browser.supportsProfiles, let slot = slotNumber {
+                        Button(action: onOpenProfiles) {
+                            HStack(spacing: 4) {
+                                Text("Profiles")
+                                    .font(.system(size: 11.5, weight: .medium))
+                                if isSelected {
+                                    Text("⌘⇧\(slot)")
+                                        .font(.system(size: 11, weight: .regular, design: .rounded))
+                                        .foregroundStyle(.tertiary)
+                                }
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .opacity(0.65)
+                            }
+                            .foregroundStyle(isSelected ? .primary : .secondary)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4.5)
+                            .background(
+                                Capsule()
+                                    .fill(Color.primary.opacity(isSelected ? 0.08 : 0.0))
+                            )
+                        }
+                        .buttonStyle(QuietPressButtonStyle())
+                        .help("Choose \(browser.name) profile (⌘⇧\(slot))")
+                    }
+
+                    if let slot = slotNumber {
+                        Text("⌘\(slot)")
+                            .font(.system(size: 12.5, weight: isSelected ? .medium : .regular, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(isSelected ? .secondary : .tertiary)
+                            .frame(minWidth: 24, alignment: .trailing)
+                    }
                 }
             }
+            .padding(.horizontal, 12)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .frame(height: 50)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(isSelected ? Color.primary.opacity(0.105) : Color.clear)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(isSelected ? Color.white.opacity(0.14) : Color.clear, lineWidth: 0.5)
-        )
+        .frame(height: 54)
+        .animation(motionEnabled ? .spring(response: 0.25, dampingFraction: 0.86) : nil, value: isSelected)
         .contentShape(Rectangle())
         .onTapGesture(perform: onSelect)
         .onHover(perform: onHover)
     }
 }
 
-// MARK: - Profile Row
+// MARK: - Native Spotlight Profile Row
 
 private struct ProfileRowView: View {
     let profile: BrowserProfile
     let slotNumber: Int?
     let isSelected: Bool
+    let cornerRadius: CGFloat
+    let motionEnabled: Bool
+    let selectionRailNamespace: Namespace.ID
     let onSelect: () -> Void
     let onHover: (Bool) -> Void
 
     var body: some View {
-        HStack(spacing: 11) {
-            ProfileAvatarView(profile: profile)
+        ZStack {
+            if isSelected {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(Color.primary.opacity(0.095))
+                    .matchedGeometryEffect(id: "profileSelectionPill", in: selectionRailNamespace)
+            }
 
-            VStack(alignment: .leading, spacing: 1.5) {
-                HStack(spacing: 6) {
-                    Text(profile.displayName)
-                        .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
+            HStack(spacing: 12) {
+                ProfileAvatarView(profile: profile)
 
-                    if profile.isDefault {
-                        Text("Default")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .padding(.horizontal, 5.5)
-                            .padding(.vertical, 1.5)
-                            .background(Capsule().fill(Color.accentColor.opacity(0.18)))
-                            .foregroundStyle(Color.accentColor)
-                    } else if profile.isLastUsed {
-                        Text("Recent")
-                            .font(.system(size: 9.5, weight: .medium))
-                            .padding(.horizontal, 5.5)
-                            .padding(.vertical, 1.5)
-                            .background(Capsule().fill(Color.primary.opacity(0.08)))
-                            .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(profile.displayName)
+                            .font(.system(size: 14, weight: isSelected ? .semibold : .medium))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+
+                        if profile.isDefault {
+                            Text("Default")
+                                .font(.system(size: 10, weight: .medium))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1.5)
+                                .background(Capsule().fill(Color.primary.opacity(0.085)))
+                                .foregroundStyle(.secondary)
+                        } else if profile.isLastUsed {
+                            Text("Recent")
+                                .font(.system(size: 10, weight: .regular))
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+
+                    HStack(spacing: 6) {
+                        if let email = profile.accountEmail, !email.isEmpty {
+                            Text(email)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        if profile.directoryName != profile.displayName {
+                            Text(profile.directoryName)
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.tertiary)
+                                .lineLimit(1)
+                        }
                     }
                 }
 
-                HStack(spacing: 6) {
-                    if let email = profile.accountEmail, !email.isEmpty {
-                        Text(email)
-                            .font(.system(size: 11.5))
+                Spacer(minLength: 8)
+
+                HStack(spacing: 8) {
+                    if isSelected {
+                        Text("↵")
+                            .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(.secondary)
-                            .lineLimit(1)
                     }
-                    if profile.directoryName != profile.displayName {
-                        Text(profile.directoryName)
-                            .font(.system(size: 10, design: .monospaced))
-                            .foregroundStyle(.tertiary)
-                            .lineLimit(1)
+                    if let slot = slotNumber {
+                        Text("\(slot)")
+                            .font(.system(size: 12, weight: isSelected ? .medium : .regular, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(isSelected ? .secondary : .tertiary)
+                            .frame(minWidth: 14, alignment: .trailing)
                     }
                 }
             }
-
-            Spacer(minLength: 8)
-
-            HStack(spacing: 5) {
-                if isSelected {
-                    KeycapBadge(text: "↵", emphasized: true)
-                }
-                if let slot = slotNumber {
-                    KeycapBadge(text: "\(slot)", emphasized: false)
-                }
-            }
+            .padding(.horizontal, 12)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .frame(height: 47)
-        .background(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .fill(isSelected ? Color.primary.opacity(0.11) : Color.clear)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(isSelected ? Color.white.opacity(0.14) : Color.clear, lineWidth: 0.5)
-        )
+        .frame(height: 50)
+        .animation(motionEnabled ? .spring(response: 0.25, dampingFraction: 0.86) : nil, value: isSelected)
         .contentShape(Rectangle())
         .onTapGesture(perform: onSelect)
         .onHover(perform: onHover)
@@ -895,7 +1035,7 @@ private struct ProfileAvatarView: View {
     let profile: BrowserProfile
 
     private var tintColor: Color {
-        if let hex = profile.accentColorHex, let color = Color(hex: hex) {
+        if let hex = profile.accentColorHex, let color = Color(bregdaHex: hex) {
             return color
         }
         let palette: [Color] = [.blue, .indigo, .teal, .orange, .pink, .mint]
@@ -921,57 +1061,20 @@ private struct ProfileAvatarView: View {
                 Image(nsImage: img)
                     .resizable()
                     .scaledToFill()
-                    .frame(width: 28, height: 28)
+                    .frame(width: 30, height: 30)
                     .clipShape(Circle())
             } else {
                 Circle()
-                    .fill(tintColor.gradient.opacity(0.85))
-                    .frame(width: 28, height: 28)
+                    .fill(tintColor.gradient.opacity(0.88))
+                    .frame(width: 30, height: 30)
                 Text(monogram.isEmpty ? "P" : monogram)
-                    .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
                     .foregroundStyle(.white)
             }
         }
         .overlay(
             Circle()
-                .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.6)
+                .strokeBorder(Color.white.opacity(0.20), lineWidth: 0.5)
         )
-    }
-}
-
-// MARK: - Tactile Keycap
-
-private struct KeycapBadge: View {
-    let text: String
-    let emphasized: Bool
-
-    var body: some View {
-        Text(text)
-            .font(.system(size: 11, weight: .semibold, design: .monospaced))
-            .foregroundStyle(emphasized ? Color.primary : Color.secondary)
-            .frame(minWidth: 22, minHeight: 22)
-            .padding(.horizontal, text.count > 1 ? 4 : 0)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(emphasized ? Color.primary.opacity(0.14) : Color.primary.opacity(0.065))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(
-                        emphasized ? Color.primary.opacity(0.25) : Color.primary.opacity(0.11),
-                        lineWidth: 0.6
-                    )
-            )
-    }
-}
-
-private extension Color {
-    init?(hex: String) {
-        let cleaned = hex.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "#", with: "")
-        guard cleaned.count == 6, let value = UInt64(cleaned, radix: 16) else { return nil }
-        let r = Double((value >> 16) & 0xFF) / 255.0
-        let g = Double((value >> 8) & 0xFF) / 255.0
-        let b = Double(value & 0xFF) / 255.0
-        self.init(red: r, green: g, blue: b)
     }
 }

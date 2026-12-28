@@ -41,4 +41,54 @@ import Testing
         store.openPickerShortcutPreference = nil
         #expect(store.effectiveOpenPickerShortcut == .defaultOpenPicker)
     }
+
+    @Test func routingAndMotionPreferencesDefaultsAndRoundTrip() {
+        let suite = UserDefaults(suiteName: UUID().uuidString)!
+        let store = PreferencesStore(userDefaults: suite)
+
+        #expect(store.inBrowserLinkBehavior == .returnToSourceBrowser)
+        #expect(store.routingRules.isEmpty)
+        #expect(store.captureActiveBrowserTabOnShortcut == true)
+        #expect(store.motionStyle == .expressive)
+        #expect(store.showWarpHUDOnAutoRoute == true)
+
+        let rule = RoutingRule(
+            sourceAppBundleID: "com.tencent.xinWeChat",
+            sourceAppName: "WeChat",
+            domainPattern: "github.com",
+            action: .openInBrowser(bundleID: "com.google.Chrome", profileDirectory: "Profile 1")
+        )
+        store.inBrowserLinkBehavior = .preferOtherBrowser
+        store.routingRules = [rule]
+        store.captureActiveBrowserTabOnShortcut = false
+        store.motionStyle = .subtle
+        store.showWarpHUDOnAutoRoute = false
+
+        let reloaded = PreferencesStore(userDefaults: suite)
+        #expect(reloaded.inBrowserLinkBehavior == .preferOtherBrowser)
+        #expect(reloaded.routingRules == [rule])
+        #expect(reloaded.captureActiveBrowserTabOnShortcut == false)
+        #expect(reloaded.motionStyle == .subtle)
+        #expect(reloaded.showWarpHUDOnAutoRoute == false)
+    }
+
+    @Test func clickInterceptPreferencesDefaultDisabledAndRoundTrip() {
+        let suite = UserDefaults(suiteName: UUID().uuidString)!
+        let store = PreferencesStore(userDefaults: suite)
+
+        #expect(store.clickInterceptPreferences.isEnabled == false)
+        #expect(store.clickInterceptPreferences.modifierTrigger == .option)
+        #expect(store.clickInterceptPreferences.alwaysInterceptBundleIDs.contains("com.tencent.xinWeChat"))
+
+        var updated = store.clickInterceptPreferences
+        updated.isEnabled = true
+        updated.modifierTrigger = .commandOption
+        updated.interceptBrowserCrossSiteLinks = true
+        updated.handoffInAppBrowserWindows = false
+        updated.alwaysInterceptBundleIDs.insert("com.custom.chat")
+        store.clickInterceptPreferences = updated
+
+        let reloaded = PreferencesStore(userDefaults: suite)
+        #expect(reloaded.clickInterceptPreferences == updated)
+    }
 }

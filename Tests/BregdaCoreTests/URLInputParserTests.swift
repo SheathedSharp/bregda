@@ -65,4 +65,29 @@ import Testing
         #expect(URLInputParser.parse("") == nil)
         #expect(URLInputParser.parse("   ") == nil)
     }
+
+    @Test func unwrapsBregdaDeepLinksAndBookmarklets() {
+        let openLink = URL(string: "bregda://open?url=https%3A%2F%2Fgithub.com%2Fapple%2Fswift%3Fa%3D1")!
+        let openPayload = URLInputParser.unwrapBregdaScheme(openLink)
+        #expect(openPayload?.targetURL.absoluteString == "https://github.com/apple/swift?a=1")
+        #expect(openPayload?.forcePicker == false)
+
+        let chooseLink = URL(string: "bregda://choose?url=https%3A%2F%2Fexample.com%2Fdocs")!
+        let choosePayload = URLInputParser.unwrapBregdaScheme(chooseLink)
+        #expect(choosePayload?.targetURL.absoluteString == "https://example.com/docs")
+        #expect(choosePayload?.forcePicker == true)
+
+        let flagLink = URL(string: "bregda://open?url=github.com/test&choose=1")!
+        let flagPayload = URLInputParser.unwrapBregdaScheme(flagLink)
+        #expect(flagPayload?.targetURL.absoluteString == "https://github.com/test")
+        #expect(flagPayload?.forcePicker == true)
+
+        let directLink = URL(string: "bregda://https://example.org/hello")!
+        let directPayload = URLInputParser.unwrapBregdaScheme(directLink)
+        #expect(directPayload?.targetURL.absoluteString == "https://example.org/hello")
+        #expect(directPayload?.forcePicker == false)
+
+        #expect(URLInputParser.unwrapBregdaScheme(URL(string: "https://example.com")!) == nil)
+        #expect(URLInputParser.unwrapBregdaScheme(URL(string: "bregda://open?url=bregda://loop")!) == nil)
+    }
 }

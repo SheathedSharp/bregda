@@ -1,7 +1,61 @@
 import Foundation
 
+public struct BregdaSchemePayload: Equatable, Sendable {
+    public let targetURL: URL
+    public let forcePicker: Bool
+
+    public init(targetURL: URL, forcePicker: Bool) {
+        self.targetURL = targetURL
+        self.forcePicker = forcePicker
+    }
+}
+
 public enum URLInputParser {
     private static let allowedSchemes: Set<String> = ["http", "https", "file"]
+
+    /// Unwraps `bregda://` deep links and bookmarklets into their inner target URL.
+    /// Supports:
+    /// - `bregda://open?url=https%3A%2F%2Fexample.com&choose=1`
+    /// - `bregda://choose?url=https%3A%2F%2Fexample.com` (forces picker)
+    /// - `bregda://https://example.com/path`
+    public static func unwrapBregdaScheme(_ url: URL) -> BregdaSchemePayload? {
+        guard url.scheme?.lowercased() == "bregda" else { return nil }
+
+        let raw = url.absoluteString
+        if let range = raw.range(of: "://") {
+            let afterScheme = String(raw[range.upperBound...])
+            let lowerAfter = afterScheme.lowercased()
+            if lowerAfter.hasPrefix("https://") || lowerAfter.hasPrefix("http://") || lowerAfter.hasPrefix("file://") {
+                guard let parsed = parse(afterScheme) else { return nil }
+                return BregdaSchemePayload(targetURL: parsed, forcePicker: false)
+            }
+        }
+
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return nil
+        }
+
+        let action = (components.host ?? "").lowercased()
+        let queryItems = components.queryItems ?? []
+        guard let urlParam = queryItems.first(where: { $0.name.lowercased() == "url" })?.value,
+              let parsed = parse(urlParam)
+        else {
+            return nil
+        }
+
+        let explicitForce = queryItems.contains { item in
+            let name = item.name.lowercased()
+            guard name == "choose" || name == "picker" || name == "ask" else { return false }
+            let val = (item.value ?? "1").lowercased()
+            return val != "0" && val != "false" && val != "no"
+        }
+        let actionForcesPicker = action == "choose" || action == "pick" || action == "picker"
+
+        return BregdaSchemePayload(
+            targetURL: parsed,
+            forcePicker: explicitForce || actionForcesPicker
+        )
+    }
 
     public static func parse(_ raw: String) -> URL? {
         var candidate = raw.trimmingCharacters(in: .whitespacesAndNewlines)
