@@ -5,8 +5,8 @@ import SwiftUI
 
 @MainActor
 public final class SpotlightGlassPanel: NSPanel {
-    public static let defaultWidth: CGFloat = 448
-    public static let cornerRadius: CGFloat = 22
+    public static let defaultWidth: CGFloat = 468
+    public static let cornerRadius: CGFloat = 26
     public static let portalWidth: CGFloat = 344
     public static let portalHeight: CGFloat = 66
     public static let portalCornerRadius: CGFloat = 33

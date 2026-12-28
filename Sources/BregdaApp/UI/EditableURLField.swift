@@ -52,7 +52,7 @@ struct EditableURLField: NSViewRepresentable {
         field.cell?.wraps = false
         field.lineBreakMode = .byTruncatingMiddle
         field.placeholderString = "Paste or enter a URL…"
-        field.font = .monospacedSystemFont(ofSize: 12.5, weight: .regular)
+        field.font = .systemFont(ofSize: 14, weight: .regular)
         field.textColor = .labelColor
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         field.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -99,7 +99,7 @@ struct EditableURLField: NSViewRepresentable {
                 coordinator.isSyncingFromModel = true
                 nsView.cell?.isScrollable = true
                 nsView.lineBreakMode = .byClipping
-                nsView.font = .monospacedSystemFont(ofSize: 12.5, weight: .regular)
+                nsView.font = .systemFont(ofSize: 14, weight: .regular)
                 nsView.textColor = .labelColor
                 nsView.stringValue = latestText
                 coordinator.isSyncingFromModel = false
@@ -108,7 +108,7 @@ struct EditableURLField: NSViewRepresentable {
                 nsView.isExplicitlyActivating = false
                 if let editor = nsView.currentEditor() as? NSTextView {
                     editor.typingAttributes = [
-                        .font: NSFont.monospacedSystemFont(ofSize: 12.5, weight: .regular),
+                        .font: NSFont.systemFont(ofSize: 14, weight: .regular),
                         .foregroundColor: NSColor.labelColor,
                     ]
                     if shouldSelectAll {
@@ -129,13 +129,13 @@ struct EditableURLField: NSViewRepresentable {
             nsView.lineBreakMode = .byClipping
             if let editor = nsView.currentEditor() as? NSTextView {
                 editor.typingAttributes = [
-                    .font: NSFont.monospacedSystemFont(ofSize: 12.5, weight: .regular),
+                    .font: NSFont.systemFont(ofSize: 14, weight: .regular),
                     .foregroundColor: NSColor.labelColor,
                 ]
             }
             if nsView.stringValue != text {
                 coordinator.isSyncingFromModel = true
-                nsView.font = .monospacedSystemFont(ofSize: 12.5, weight: .regular)
+                nsView.font = .systemFont(ofSize: 14, weight: .regular)
                 nsView.textColor = .labelColor
                 nsView.stringValue = text
                 coordinator.isSyncingFromModel = false
@@ -158,8 +158,8 @@ struct EditableURLField: NSViewRepresentable {
             return NSAttributedString(string: "")
         }
 
-        let baseFont = NSFont.monospacedSystemFont(ofSize: 12.5, weight: .regular)
-        let hostFont = NSFont.monospacedSystemFont(ofSize: 12.5, weight: .semibold)
+        let baseFont = NSFont.systemFont(ofSize: 13.5, weight: .regular)
+        let hostFont = NSFont.systemFont(ofSize: 14.5, weight: .semibold)
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingMiddle
         let baseAttrs: [NSAttributedString.Key: Any] = [

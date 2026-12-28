@@ -779,15 +779,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             ZStack {
                 LinearGradient(
                     colors: dark
-                        ? [Color(red: 0.05, green: 0.06, blue: 0.09), Color(red: 0.10, green: 0.11, blue: 0.15)]
-                        : [Color(red: 0.84, green: 0.87, blue: 0.92), Color(red: 0.92, green: 0.93, blue: 0.96)],
+                        ? [Color(red: 0.04, green: 0.045, blue: 0.065), Color(red: 0.09, green: 0.095, blue: 0.13)]
+                        : [Color(red: 0.80, green: 0.84, blue: 0.90), Color(red: 0.90, green: 0.91, blue: 0.95)],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
                 RadialGradient(
                     colors: dark
-                        ? [Color.white.opacity(0.08), Color.clear]
-                        : [Color.white.opacity(0.65), Color.clear],
+                        ? [Color.white.opacity(0.07), Color.clear]
+                        : [Color.white.opacity(0.75), Color.clear],
                     center: .top,
                     startRadius: 10,
                     endRadius: 380
@@ -800,15 +800,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .fill(
                         dark
-                            ? Color(red: 0.12, green: 0.125, blue: 0.145, opacity: 0.92)
-                            : Color(red: 0.985, green: 0.988, blue: 0.995, opacity: 0.94)
+                            ? Color(red: 0.115, green: 0.12, blue: 0.14, opacity: 0.94)
+                            : Color(red: 0.99, green: 0.992, blue: 0.998, opacity: 0.95)
                     )
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .fill(
                         LinearGradient(
                             colors: dark
-                                ? [Color.white.opacity(0.09), Color.clear, Color.black.opacity(0.16)]
-                                : [Color.white.opacity(0.75), Color.clear, Color.black.opacity(0.03)],
+                                ? [Color.white.opacity(0.08), Color.clear, Color.black.opacity(0.18)]
+                                : [Color.white.opacity(0.85), Color.clear, Color.black.opacity(0.025)],
                             startPoint: .top,
                             endPoint: .bottom
                         )
@@ -817,19 +817,29 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         func writeRendered<V: View>(_ view: V, name: String, dark: Bool) {
+            let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             let wrapped = view
+                .foregroundStyle(dark ? Color.white : Color(red: 0.09, green: 0.10, blue: 0.12))
                 .padding(44)
                 .background(studioBackdrop(dark: dark))
                 .environment(\.colorScheme, dark ? .dark : .light)
                 .environment(\.controlActiveState, .key)
 
-            let renderer = ImageRenderer(content: wrapped)
-            renderer.scale = 2.0
-            if let cgImage = renderer.cgImage {
-                let rep = NSBitmapImageRep(cgImage: cgImage)
-                if let png = rep.representation(using: .png, properties: [:]) {
-                    try? png.write(to: dir.appendingPathComponent(name))
+            let renderWork = {
+                let renderer = ImageRenderer(content: wrapped)
+                renderer.scale = 2.0
+                if let cgImage = renderer.cgImage {
+                    let rep = NSBitmapImageRep(cgImage: cgImage)
+                    if let png = rep.representation(using: .png, properties: [:]) {
+                        try? png.write(to: dir.appendingPathComponent(name))
+                    }
                 }
+            }
+
+            if let appearance {
+                appearance.performAsCurrentDrawingAppearance(renderWork)
+            } else {
+                renderWork()
             }
         }
 
