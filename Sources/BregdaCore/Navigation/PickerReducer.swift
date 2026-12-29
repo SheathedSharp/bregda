@@ -6,7 +6,9 @@ public enum PickerMode: Equatable, Sendable {
 }
 
 public struct PickerState: Equatable, Sendable {
-    public var url: URL?
+    public var url: URL? {
+        didSet { updateNativeApps() }
+    }
     public var rawURLText: String
     public var lastValidURL: URL?
     public var isEditingURL: Bool
@@ -16,6 +18,7 @@ public struct PickerState: Equatable, Sendable {
     public var mode: PickerMode
     public var useCleanedURL: Bool
     public var feedbackMessage: String?
+    private let nativeApps: [BrowserApp]
 
     public init(
         url: URL?,
@@ -33,11 +36,27 @@ public struct PickerState: Equatable, Sendable {
         self.lastValidURL = url
         self.isEditingURL = isEditingURL
         self.browsers = browsers
+        self.nativeApps = browsers.filter(\.isNativeHandler)
         self.selectedBrowserIndex = selectedBrowserIndex
         self.selectedProfileIndex = selectedProfileIndex
         self.mode = mode
         self.useCleanedURL = useCleanedURL
         self.feedbackMessage = feedbackMessage
+        updateNativeApps()
+    }
+
+    private mutating func updateNativeApps() {
+        guard !nativeApps.isEmpty else { return }
+        let selected = activeBrowser
+        browsers.removeAll(where: \.isNativeHandler)
+        let browserCount = browsers.count
+        if let url {
+            browsers += nativeApps.filter { $0.launchURL(for: url) != nil }
+        }
+        if let selected, selected.isNativeHandler {
+            selectedBrowserIndex = browsers.firstIndex(where: { $0.id == selected.id })
+                ?? max(0, browserCount - 1)
+        }
     }
 
     public var formattedURL: FormattedURL? { url.map(URLDisplayFormatter.format) }
@@ -170,6 +189,12 @@ public enum PickerReducer {
         return .none
     }
 
+    private static func launchBrowser(_ browser: BrowserApp, state: PickerState, effectiveURL: URL) -> PickerEffect {
+        // Native handlers must receive the same encoded input that matched in the picker.
+        let url = browser.isNativeHandler ? state.url ?? effectiveURL : effectiveURL
+        return .launch(browser: browser, profile: nil, url: url)
+    }
+
     public static func reduce(state: PickerState, input: PickerInput) -> (PickerState, PickerEffect) {
         var state = state
 
@@ -253,7 +278,7 @@ public enum PickerReducer {
                 return (state, .focusURLEditor(selectAll: false))
             }
             guard let target, slot >= 1, slot <= state.browsers.count else { return (state, .none) }
-            return (state, .launch(browser: state.browsers[slot - 1], profile: nil, url: target))
+            return (state, launchBrowser(state.browsers[slot - 1], state: state, effectiveURL: target))
 
         default:
             break
@@ -309,13 +334,13 @@ public enum PickerReducer {
                   state.selectedBrowserIndex >= 0,
                   state.selectedBrowserIndex < state.browsers.count
             else { return .none }
-            return .launch(browser: state.browsers[state.selectedBrowserIndex], profile: nil, url: target)
+            return launchBrowser(state.browsers[state.selectedBrowserIndex], state: state, effectiveURL: target)
 
         case let .clickBrowser(idx):
             let (target, needsFocus) = requireEffectiveURL(state: &state)
             if needsFocus { return .focusURLEditor(selectAll: false) }
             guard let target, idx >= 0, idx < state.browsers.count else { return .none }
-            return .launch(browser: state.browsers[idx], profile: nil, url: target)
+            return launchBrowser(state.browsers[idx], state: state, effectiveURL: target)
 
         case let .hoverBrowser(idx):
             guard idx >= 0, idx < state.browsers.count else { return .none }

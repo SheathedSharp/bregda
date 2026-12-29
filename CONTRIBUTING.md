@@ -26,6 +26,12 @@ dist/Bregda.app/Contents/MacOS/Bregda \
 - `Sources/BregdaApp/` holds the AppKit floating `NSPanel`, native `NSGlassEffectView` host, IME-safe keycode translator, SwiftUI picker UI, and preferences window.
 - `Tests/BregdaCoreTests/` uses Swift Testing (`import Testing`). Add tests for any change to discovery, profile parsing, launch planning, or keyboard transitions.
 
+## Adding a native URL handler
+
+Implement `URLHandler` in `Sources/BregdaCore/URLParsing/` and register it in `URLHandlerRegistry.builtIn`. List the app's schemes in preference order. The picker and launch plan both call `transform(_:scheme:)` with the original URL, so keep it deterministic and free of side effects. Validate the host and path, forward only the required parameters, and return `nil` for unsupported links.
+
+See `ZoomURLHandler` and its tests for an example. Discovery checks the declared schemes with macOS. Users enable each installed app under **Other URL Handlers**.
+
 ## Pull requests
 
 Keep pull requests focused on one change and confirm `./Scripts/test.sh` and `./Scripts/build-app.sh` both pass before opening a PR.

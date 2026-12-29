@@ -4,6 +4,7 @@ public enum LaunchStrategy: Equatable, Sendable {
     case workspaceOpenURL(appURL: URL, url: URL)
     case workspaceOpenApplication(appURL: URL, arguments: [String], createsNewInstance: Bool)
     case directExecutable(executableURL: URL, arguments: [String], activateBundleID: String)
+    case unsupportedURL
 }
 
 public enum BrowserLaunchPlan {
@@ -30,15 +31,16 @@ public enum BrowserLaunchPlan {
         isBrowserAlreadyRunning: Bool,
         executableURL: URL?
     ) -> LaunchStrategy {
+        guard let launchURL = browser.launchURL(for: url) else { return .unsupportedURL }
         let trimmedExplicit = explicitProfileDirectory?.trimmingCharacters(in: .whitespacesAndNewlines)
         let effectiveExplicit = trimmedExplicit?.isEmpty == true ? nil : trimmedExplicit
         let targetProfileDir = effectiveExplicit ?? browser.defaultProfileDirectory
 
         if !browser.supportsProfiles || targetProfileDir == nil {
-            return .workspaceOpenURL(appURL: browser.appURL, url: url)
+            return .workspaceOpenURL(appURL: browser.appURL, url: launchURL)
         }
 
-        let arguments = ["--profile-directory=\(targetProfileDir!)", url.absoluteString]
+        let arguments = ["--profile-directory=\(targetProfileDir!)", launchURL.absoluteString]
 
         if isBrowserAlreadyRunning, let execURL = executableURL {
             return .directExecutable(

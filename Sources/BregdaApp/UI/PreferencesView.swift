@@ -1128,14 +1128,15 @@ public struct PreferencesView: View {
             VStack(spacing: 6) {
                 ForEach(viewModel.discovery.extraHandlers) { app in
                     let isEnabled = viewModel.preferences.enabledExtraBundleIDs.contains(app.bundleIdentifier)
+                    let label = app.isNativeHandler ? "\(app.name) (matching links only)" : app.name
                     HStack {
                         Image(nsImage: NSWorkspace.shared.icon(forFile: app.appURL.path))
                             .resizable()
                             .frame(width: 18, height: 18)
-                        Text(app.name)
+                        Text(label)
                             .font(.system(size: 12.5))
                         Spacer()
-                        Toggle("", isOn: Binding(
+                        Toggle(label, isOn: Binding(
                             get: { isEnabled },
                             set: { viewModel.setExtraEnabled($0, bundleID: app.bundleIdentifier) }
                         ))

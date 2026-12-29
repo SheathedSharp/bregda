@@ -48,6 +48,7 @@
 - **智能路由与浏览器标签页接管。** 在 **偏好设置 → Routing** 中，可设置浏览器或 Chrome/Safari Web App 内点击链接时自动回跳原浏览器、预选其他浏览器或始终弹窗；支持按来源应用与域名配置优先规则（含 `Always Show Picker` 例外）；任意链接按住 `⌥ Option` 点击可临时强制弹窗；支持在 Safari、Chrome、Arc、Brave、Edge、Vivaldi、Orion 内用 `⌃⌥B` 直接抓取当前标签页 URL，也提供一键复制的 `bregda://` 书签脚本兼容任意浏览器。
 - **可选应用内与浏览器链接点击拦截。** 微信、企业微信、QQ 以及 Chrome / Safari 等应用默认会在自身内置 WebView 或当前浏览器内直接消费链接点击，不会经过系统默认浏览器。在 **偏好设置 → Intercept**（或菜单栏 **Intercept In-App Links**，默认关闭，开启后通过原生 macOS 辅助功能权限生效）中可按需启用：任意应用内按住 `⌥ Option + 点击`（可自定义）即可将链接交由 Bregda 选浏览器/Profile；对微信、企业微信、QQ 等内置浏览器应用可直接拦截普通左键链接（并可选接管公众号/分享卡片弹出的内置浏览器窗口且自动关闭原窗）；在 Chrome / Safari 内也可选仅拦截命中跨浏览器/Profile 路由规则或跨站点外链的点击。地址栏、搜索框与聊天输入框永不拦截。
 - **干净的浏览器发现。** `BrowserDiscovery` 自动排除 Bregda 自身、其他路由工具（如 Velja、Finicky）、Playwright 缓存里的 `Google Chrome for Testing.app` 以及顺手声明了 `https` 的非浏览器应用（如需显示可在偏好设置中手动开启）。
+- **Zoom 会议。** 安装 Zoom 后，可在 **偏好设置 → General → Other URL Handlers** 中启用标有 **matching links only** 的 Zoom 应用。打开 `zoom.us` 或其子域名上的 HTTPS `/j/<会议 ID>` 链接时，可在选择器中选择该应用。Bregda 查找注册了 `zoommtg` 或 `zoomus` 的应用，两种协议均可用时优先使用 `zoommtg`。带有注册令牌的链接通过浏览器打开。
 
 ## 安装与使用
 

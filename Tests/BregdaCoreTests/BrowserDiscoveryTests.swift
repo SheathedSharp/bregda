@@ -64,6 +64,7 @@ import Testing
         let withEnabled = BrowserDiscovery.resolve(candidates: candidates, preferences: prefs, ownBundleID: nil)
         #expect(withEnabled.activeBrowsers.count == 3)
         #expect(withEnabled.extraHandlers.count == 1)
+        #expect(withEnabled.pickerCandidates == withEnabled.activeBrowsers)
     }
 
     @Test func respectsCustomOrderHiddenAndSafariCryptexPath() {
@@ -84,6 +85,55 @@ import Testing
         #expect(result.hiddenBrowsers.count == 1)
         #expect(result.hiddenBrowsers[0].bundleIdentifier == "com.brave.Browser")
         #expect(result.activeBrowsers[1].appURL.path.contains("Cryptexes"))
+    }
+
+    @Test(arguments: ["zoommtg", "zoomus"])
+    func nativeAppRequiresInstallationAndOptInAndIsOnlyAvailableToThePicker(scheme: String) {
+        let prefs = PreferencesStore(userDefaults: UserDefaults(suiteName: UUID().uuidString)!)
+        let zoom = TestFixtures.zoom(schemes: [scheme])
+        let candidate = BrowserCandidate(
+            bundleIdentifier: zoom.id, name: zoom.name, appURL: zoom.appURL, nativeSchemes: zoom.nativeSchemes
+        )
+        let safari = TestFixtures.safari()
+        let safariCandidate = BrowserCandidate(
+            bundleIdentifier: safari.id, name: safari.name, appURL: safari.appURL, nativeSchemes: [scheme]
+        )
+
+        let disabled = BrowserDiscovery.resolve(candidates: [safariCandidate, candidate], preferences: prefs, ownBundleID: nil)
+        #expect(disabled.extraHandlers == [zoom])
+        #expect(disabled.pickerCandidates == [safari])
+
+        prefs.enabledExtraBundleIDs = [zoom.id]
+        let absent = BrowserDiscovery.resolve(candidates: [], preferences: prefs, ownBundleID: nil)
+        #expect(absent.extraHandlers.isEmpty)
+        #expect(absent.pickerCandidates.isEmpty)
+
+        let enabled = BrowserDiscovery.resolve(
+            candidates: [safariCandidate, candidate, candidate], preferences: prefs, ownBundleID: nil
+        )
+        #expect(enabled.extraHandlers == [zoom])
+        #expect(enabled.activeBrowsers == [safari])
+        #expect(enabled.pickerCandidates == [safari, zoom])
+    }
+
+    @Test func discoveryKeepsAllRegisteredSchemesPerApp() {
+        let supportsBoth = TestFixtures.appURL("Both Schemes")
+        let zoomusOnly = TestFixtures.appURL("Zoomus Only")
+        let zoommtgOnly = TestFixtures.appURL("Zoommtg Only")
+        let registeredApps = [
+            "zoommtg": [supportsBoth, zoommtgOnly],
+            "zoomus": [supportsBoth, zoomusOnly],
+        ]
+
+        let handlers = URLHandlerRegistry.builtIn.registeredSchemes { url in
+            registeredApps[url.scheme ?? ""] ?? []
+        }
+
+        #expect(handlers == [
+            supportsBoth: ["zoommtg", "zoomus"],
+            zoomusOnly: ["zoomus"],
+            zoommtgOnly: ["zoommtg"],
+        ])
     }
 
     @Test func prefersApplicationsOverOtherPathsForDuplicateBundleID() {

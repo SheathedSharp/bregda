@@ -3,6 +3,7 @@ import Foundation
 
 public enum BrowserLauncherError: Error, Sendable {
     case launchFailed(String)
+    case unsupportedURL
 }
 
 public final class BrowserLauncher: @unchecked Sendable {
@@ -27,6 +28,9 @@ public final class BrowserLauncher: @unchecked Sendable {
 
     private func execute(_ strategy: LaunchStrategy, fallbackAppURL: URL) throws {
         switch strategy {
+        case .unsupportedURL:
+            throw BrowserLauncherError.unsupportedURL
+
         case let .workspaceOpenURL(appURL, url):
             let config = NSWorkspace.OpenConfiguration()
             config.activates = true

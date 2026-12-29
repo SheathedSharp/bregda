@@ -9,6 +9,10 @@ public struct BrowserApp: Identifiable, Hashable, Sendable, Codable {
     public let chromiumDataSubpath: String?
     public var defaultProfileDirectory: String?
     public let isKnownBrowser: Bool
+    /// Nil for browsers and other apps that receive web URLs directly.
+    public let nativeSchemes: Set<String>?
+
+    public var isNativeHandler: Bool { nativeSchemes != nil }
 
     public init(
         bundleIdentifier: String,
@@ -17,7 +21,8 @@ public struct BrowserApp: Identifiable, Hashable, Sendable, Codable {
         supportsProfiles: Bool,
         chromiumDataSubpath: String?,
         defaultProfileDirectory: String? = nil,
-        isKnownBrowser: Bool = true
+        isKnownBrowser: Bool = true,
+        nativeSchemes: Set<String>? = nil
     ) {
         self.bundleIdentifier = bundleIdentifier
         self.name = name
@@ -26,5 +31,11 @@ public struct BrowserApp: Identifiable, Hashable, Sendable, Codable {
         self.chromiumDataSubpath = chromiumDataSubpath
         self.defaultProfileDirectory = defaultProfileDirectory
         self.isKnownBrowser = isKnownBrowser
+        self.nativeSchemes = nativeSchemes
+    }
+
+    func launchURL(for url: URL) -> URL? {
+        guard let nativeSchemes else { return url }
+        return URLHandlerRegistry.builtIn.transform(url, for: nativeSchemes)
     }
 }

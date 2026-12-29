@@ -86,4 +86,36 @@ import Testing
         #expect(appURL == chrome.appURL)
         #expect(arguments.first == "--profile-directory=Profile 2")
     }
+
+    @Test(arguments: ["zoommtg", "zoomus"])
+    func meetingURLUsesRegisteredSchemeOnlyForMeetingApp(scheme: String) throws {
+        let meeting = try #require(URL(string: "https://us02web.zoom.us/j/123456789?pwd=a%2Bb%25&from=invite"))
+        let join = try #require(URL(string: "\(scheme)://us02web.zoom.us/join?action=join&confno=123456789&pwd=a%2Bb%25"))
+        let zoom = TestFixtures.zoom(schemes: [scheme])
+        let safari = TestFixtures.safari()
+        let chrome = TestFixtures.chrome(defaultProfile: "Profile 1")
+
+        #expect(BrowserLaunchPlan.build(
+            browser: zoom, explicitProfile: nil, url: meeting, isBrowserAlreadyRunning: true, executableURL: nil
+        ) == .workspaceOpenURL(appURL: zoom.appURL, url: join))
+        #expect(BrowserLaunchPlan.build(
+            browser: safari, explicitProfile: nil, url: meeting, isBrowserAlreadyRunning: false, executableURL: nil
+        ) == .workspaceOpenURL(appURL: safari.appURL, url: meeting))
+        #expect(BrowserLaunchPlan.build(
+            browser: chrome, explicitProfile: nil, url: meeting, isBrowserAlreadyRunning: true, executableURL: exec
+        ) == .directExecutable(
+            executableURL: exec,
+            arguments: ["--profile-directory=Profile 1", meeting.absoluteString],
+            activateBundleID: chrome.bundleIdentifier
+        ))
+    }
+
+    @Test(arguments: ["https://example.com", "https://zoom.us/j/12345?tk=registration"])
+    func zoomCannotLaunchUnsupportedURL(link: String) throws {
+        let unsupportedURL = try #require(URL(string: link))
+        #expect(BrowserLaunchPlan.build(
+            browser: TestFixtures.zoom(), explicitProfile: nil, url: unsupportedURL,
+            isBrowserAlreadyRunning: false, executableURL: nil
+        ) == .unsupportedURL)
+    }
 }

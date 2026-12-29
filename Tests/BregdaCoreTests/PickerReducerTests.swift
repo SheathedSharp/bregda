@@ -26,6 +26,72 @@ import Testing
         ]
     }
 
+    @Test func zoomAvailabilityFollowsEditingCancellationAndPasting() throws {
+        let safari = TestFixtures.safari()
+        let zoom = TestFixtures.zoom()
+        let meeting = try #require(URL(string: "https://zoom.us/j/123456789"))
+        let unsupported = "https://zoom.us/my/example"
+        var state = PickerState(url: meeting, browsers: [safari, zoom])
+        #expect(state.browsers == [safari, zoom])
+        #expect(state.activeBrowser == safari)
+
+        (state, _) = PickerReducer.reduce(state: state, input: .hoverBrowser(1))
+        (state, _) = PickerReducer.reduce(state: state, input: .beginEditingURL)
+        (state, _) = PickerReducer.reduce(state: state, input: .updateURLDraft(unsupported))
+        #expect(state.browsers == [safari])
+        #expect(state.activeBrowser == safari)
+        let (_, unavailable) = PickerReducer.reduce(state: state, input: .launchBrowser(slot: 2))
+        #expect(unavailable == .none)
+
+        (state, _) = PickerReducer.reduce(state: state, input: .cancelURLEdit)
+        #expect(state.browsers == [safari, zoom])
+        (state, _) = PickerReducer.reduce(state: state, input: .pasteURL(unsupported))
+        #expect(state.browsers == [safari])
+        (state, _) = PickerReducer.reduce(state: state, input: .pasteURL(meeting.absoluteString))
+        #expect(state.browsers == [safari, zoom])
+    }
+
+    @Test func zoomUsesOriginalPasswordWhileBrowserUsesExistingCleanURL() throws {
+        let safari = TestFixtures.safari()
+        let chrome = TestFixtures.chrome()
+        let zoom = TestFixtures.zoom()
+        let meeting = try #require(URL(string: "https://zoom.us/j/123456789?pwd=a%2Bb&utm_source=test"))
+        let cleaned = URLDisplayFormatter.format(meeting).cleanedURL
+        var state = PickerState(
+            url: nil, browsers: [safari, chrome, zoom], useCleanedURL: true, isEditingURL: true
+        )
+        #expect(state.browsers == [safari, chrome])
+        (state, _) = PickerReducer.reduce(state: state, input: .updateURLDraft(meeting.absoluteString))
+        (state, _) = PickerReducer.reduce(state: state, input: .commitURLEdit)
+        #expect(state.browsers == [safari, chrome, zoom])
+        #expect(cleaned != meeting)
+
+        state.selectedBrowserIndex = 2
+        for input in [PickerInput.confirm, .clickBrowser(2), .launchBrowser(slot: 3)] {
+            let (_, effect) = PickerReducer.reduce(state: state, input: input)
+            #expect(effect == .launch(browser: zoom, profile: nil, url: meeting))
+        }
+        let (_, browserEffect) = PickerReducer.reduce(state: state, input: .launchBrowser(slot: 2))
+        #expect(browserEffect == .launch(browser: chrome, profile: nil, url: cleaned))
+    }
+
+    @Test func editingToRegistrationLinkLeavesOriginalURLAvailableInBrowser() throws {
+        let safari = TestFixtures.safari()
+        let zoom = TestFixtures.zoom()
+        let meeting = try #require(URL(string: "https://zoom.us/j/123456789?pwd=a%2Bb"))
+        let registrationLink = try #require(URL(string: "https://zoom.us/j/123456789?pwd=a%2Bb&tk=registration"))
+        var state = PickerState(url: meeting, browsers: [safari, zoom], selectedBrowserIndex: 1)
+        #expect(state.activeBrowser == zoom)
+
+        (state, _) = PickerReducer.reduce(state: state, input: .beginEditingURL)
+        (state, _) = PickerReducer.reduce(state: state, input: .updateURLDraft(registrationLink.absoluteString))
+        #expect(state.browsers == [safari])
+        #expect(state.activeBrowser == safari)
+
+        let (_, effect) = PickerReducer.reduce(state: state, input: .launchBrowser(slot: 1))
+        #expect(effect == .launch(browser: safari, profile: nil, url: registrationLink))
+    }
+
     @Test func digitOneLaunchesSafari() {
         var state = initialState()
         let (newState, effect) = PickerReducer.reduce(state: state, input: .launchBrowser(slot: 1))
@@ -163,6 +229,7 @@ import Testing
         }
         #expect(bundleID == "com.google.Chrome")
         #expect(directory == "Profile 1")
+        #expect(newState.activeBrowser?.defaultProfileDirectory == "Profile 1")
         #expect(newState.feedbackMessage == "Default set to Work")
         if case let .profiles(_, .loaded(profiles), _) = newState.mode {
             #expect(profiles.first(where: { $0.directoryName == "Profile 1" })?.isDefault == true)

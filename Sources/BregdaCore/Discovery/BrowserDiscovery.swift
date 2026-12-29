@@ -5,11 +5,13 @@ public struct BrowserCandidate: Sendable, Hashable {
     public let bundleIdentifier: String
     public let name: String
     public let appURL: URL
+    public let nativeSchemes: Set<String>?
 
-    public init(bundleIdentifier: String, name: String, appURL: URL) {
+    public init(bundleIdentifier: String, name: String, appURL: URL, nativeSchemes: Set<String>? = nil) {
         self.bundleIdentifier = bundleIdentifier
         self.name = name
         self.appURL = appURL
+        self.nativeSchemes = nativeSchemes
     }
 }
 
@@ -17,6 +19,7 @@ public struct BrowserDiscoveryResult: Sendable, Equatable {
     public let activeBrowsers: [BrowserApp]
     public let hiddenBrowsers: [BrowserApp]
     public let extraHandlers: [BrowserApp]
+    public let pickerCandidates: [BrowserApp]
 }
 
 public enum BrowserDiscovery {
@@ -78,7 +81,8 @@ public enum BrowserDiscovery {
             supportsProfiles: false,
             chromiumDataSubpath: nil,
             defaultProfileDirectory: nil,
-            isKnownBrowser: false
+            isKnownBrowser: false,
+            nativeSchemes: candidate.nativeSchemes
         )
     }
 
@@ -124,7 +128,7 @@ public enum BrowserDiscovery {
                 }
             } else {
                 extraHandlers.append(app)
-                if enabledExtras.contains(app.bundleIdentifier) {
+                if !app.isNativeHandler, enabledExtras.contains(app.bundleIdentifier) {
                     activeKnown.append(app)
                 }
             }
@@ -143,11 +147,14 @@ public enum BrowserDiscovery {
         activeKnown = sort(activeKnown)
         hiddenKnown = sort(hiddenKnown)
         extraHandlers = sort(extraHandlers)
+        // Append native apps only in the picker to preserve browser slots and routing.
+        let nativeApps = extraHandlers.filter { $0.isNativeHandler && enabledExtras.contains($0.id) }
 
         return BrowserDiscoveryResult(
             activeBrowsers: activeKnown,
             hiddenBrowsers: hiddenKnown,
-            extraHandlers: extraHandlers
+            extraHandlers: extraHandlers,
+            pickerCandidates: activeKnown + nativeApps
         )
     }
 
@@ -155,10 +162,11 @@ public enum BrowserDiscovery {
         preferences: PreferencesStore,
         ownBundleID: String?
     ) -> BrowserDiscoveryResult {
-        guard let httpsURL = URL(string: "https://example.com") else {
-            return BrowserDiscoveryResult(activeBrowsers: [], hiddenBrowsers: [], extraHandlers: [])
-        }
-        let urls = NSWorkspace.shared.urlsForApplications(toOpen: httpsURL)
+        let workspace = NSWorkspace.shared
+        let webAppURLs = workspace.urlsForApplications(toOpen: URL(string: "https://example.com")!)
+        let nativeSchemes = URLHandlerRegistry.builtIn.registeredSchemes(using: workspace.urlsForApplications(toOpen:))
+        let additionalURLs = nativeSchemes.keys.filter { !webAppURLs.contains($0) }.sorted { $0.path < $1.path }
+        let urls = webAppURLs + additionalURLs
         var candidates: [BrowserCandidate] = []
         for appURL in urls {
             guard let bundle = Bundle(url: appURL),
@@ -169,7 +177,12 @@ public enum BrowserDiscovery {
                 ?? bundle.localizedInfoDictionary?["CFBundleName"] as? String
                 ?? bundle.object(forInfoDictionaryKey: "CFBundleName") as? String
                 ?? appURL.deletingPathExtension().lastPathComponent
-            candidates.append(BrowserCandidate(bundleIdentifier: bundleID, name: name, appURL: appURL))
+            candidates.append(BrowserCandidate(
+                bundleIdentifier: bundleID,
+                name: name,
+                appURL: appURL,
+                nativeSchemes: nativeSchemes[appURL]
+            ))
         }
         return resolve(candidates: candidates, preferences: preferences, ownBundleID: ownBundleID)
     }
