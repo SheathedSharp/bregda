@@ -26,6 +26,36 @@ import Testing
         ]
     }
 
+    @Test func editingFromZoomToTelegramKeepsBrowserSlotsAndResetsSelection() throws {
+        let safari = TestFixtures.safari()
+        let zoom = TestFixtures.zoom()
+        let chat = BrowserApp(
+            bundleIdentifier: "com.example.chat", name: "Chat", appURL: TestFixtures.appURL("Chat"),
+            supportsProfiles: false, chromiumDataSubpath: nil, isKnownBrowser: false, nativeSchemes: ["tg"]
+        )
+        let meeting = try #require(URL(string: "https://zoom.us/j/123456789"))
+        var state = PickerState(url: meeting, browsers: [safari, chat, zoom], selectedBrowserIndex: 2)
+        #expect(state.browsers == [safari, zoom])
+        #expect(state.activeBrowser == zoom)
+
+        let message = try #require(URL(string: "https://t.me/example_chat/42"))
+        (state, _) = PickerReducer.reduce(state: state, input: .pasteURL(message.absoluteString))
+        #expect(state.browsers == [safari, chat])
+        #expect(state.activeBrowser == safari)
+        let (_, browserEffect) = PickerReducer.reduce(state: state, input: .confirm)
+        #expect(browserEffect == .launch(browser: safari, profile: nil, url: message))
+
+        let (_, chatEffect) = PickerReducer.reduce(state: state, input: .launchBrowser(slot: 2))
+        #expect(chatEffect == .launch(browser: chat, profile: nil, url: message))
+        let nativeURL = try #require(URL(string: "tg://resolve?domain=example_chat&post=42"))
+        #expect(BrowserLaunchPlan.build(
+            browser: chat, explicitProfile: nil, url: message, isBrowserAlreadyRunning: false, executableURL: nil
+        ) == .workspaceOpenURL(appURL: chat.appURL, url: nativeURL))
+
+        (state, _) = PickerReducer.reduce(state: state, input: .updateURLDraft("https://t.me/login/12345"))
+        #expect(state.browsers == [safari])
+    }
+
     @Test func zoomAvailabilityFollowsEditingCancellationAndPasting() throws {
         let safari = TestFixtures.safari()
         let zoom = TestFixtures.zoom()

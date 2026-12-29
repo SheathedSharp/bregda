@@ -11,6 +11,7 @@ protocol URLHandler: Sendable {
 struct URLHandlerRegistry: Sendable {
     static let builtIn = URLHandlerRegistry(handlers: [
         ZoomURLHandler(),
+        TelegramURLHandler(),
     ])
 
     let handlers: [any URLHandler]

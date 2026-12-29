@@ -3,35 +3,26 @@ import Testing
 @testable import BregdaCore
 
 @Suite struct URLHandlerRegistryTests {
-    private struct NotesHandler: URLHandler {
-        let schemes = ["notes"]
-
-        func transform(_ url: URL, scheme: String) -> URL? {
-            guard url.host == "notes.example", url.path == "/document" else { return nil }
-            return URL(string: "\(scheme)://document")
-        }
-    }
-
     @Test func oneAppCanHandleLinksFromDifferentServices() throws {
-        let registry = URLHandlerRegistry(handlers: [ZoomURLHandler(), NotesHandler()])
+        let registry = URLHandlerRegistry.builtIn
         let app = TestFixtures.appURL("Multi-purpose App")
-        let notesOnly = TestFixtures.appURL("Notes")
+        let chatOnly = TestFixtures.appURL("Chat")
         let registrations = registry.registeredSchemes { url in
             switch url.scheme {
             case "zoomus": [app]
-            case "notes": [app, notesOnly]
+            case "tg": [app, chatOnly]
             default: []
             }
         }
 
         let schemes = try #require(registrations[app])
-        #expect(schemes == ["zoomus", "notes"])
-        let notes = try #require(URL(string: "https://notes.example/document"))
+        #expect(schemes == ["zoomus", "tg"])
+        let chat = try #require(URL(string: "https://t.me/example_chat"))
         let meeting = try #require(URL(string: "https://zoom.us/j/123"))
-        #expect(registry.transform(notes, for: schemes)?.absoluteString == "notes://document")
+        #expect(registry.transform(chat, for: schemes)?.absoluteString == "tg://resolve?domain=example_chat")
         #expect(registry.transform(meeting, for: schemes)?.absoluteString == "zoomus://zoom.us/join?action=join&confno=123")
-        let notesSchemes = try #require(registrations[notesOnly])
-        #expect(registry.transform(meeting, for: notesSchemes) == nil)
+        let chatSchemes = try #require(registrations[chatOnly])
+        #expect(registry.transform(meeting, for: chatSchemes) == nil)
         #expect(registry.transform(TestFixtures.sampleURL, for: schemes) == nil)
     }
 
