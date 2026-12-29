@@ -42,5 +42,17 @@ enum TestFixtures {
         )
     }
 
+    static func zoom(schemes: Set<String> = ["zoommtg"]) -> BrowserApp {
+        BrowserApp(
+            bundleIdentifier: "com.example.meeting-client",
+            name: "Example Meeting Client",
+            appURL: appURL("Example Meeting Client"),
+            supportsProfiles: false,
+            chromiumDataSubpath: nil,
+            isKnownBrowser: false,
+            nativeSchemes: schemes
+        )
+    }
+
     static let sampleURL = URL(string: "https://example.com/path?utm_source=x&fbclid=abc")!
 }

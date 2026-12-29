@@ -108,21 +108,18 @@ public final class PickerController {
         let browsers = discovery.activeBrowsers
         let safeSelectedIndex = browsers.isEmpty ? 0 : min(max(0, preselectedBrowserIndex), browsers.count - 1)
 
-        for browser in browsers {
-            if browserIcons[browser.bundleIdentifier] == nil {
-                browserIcons[browser.bundleIdentifier] = NSWorkspace.shared.icon(forFile: browser.appURL.path)
-            }
+        for app in discovery.pickerCandidates {
+            _ = icon(for: app)
         }
 
         state = PickerState(
             url: url,
-            browsers: browsers,
+            browsers: discovery.pickerCandidates,
             selectedBrowserIndex: safeSelectedIndex,
             selectedProfileIndex: 0,
             mode: .browsers,
             useCleanedURL: preferences.stripTrackingParamsByDefault,
-            isEditingURL: url == nil,
-            feedbackMessage: nil
+            isEditingURL: url == nil
         )
 
         if url == nil {
